@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
-import { createBackup, parseBackup, restoreBackup } from "../backup";
+import { createBackup, decryptSecrets, parseBackup, restoreBackup } from "../backup";
+import { useDialogs } from "../dialogs";
 import { BUILTIN_LANGS, forgetSpeller } from "../spell";
 import { store } from "../store";
 import type { Account, ExtraDictionary, Settings } from "../types";
@@ -21,7 +22,7 @@ export default function SettingsPage(p: Props) {
   const [dicts, setDicts] = useState<ExtraDictionary[]>(store.dicts());
   const [nd, setNd] = useState({ code: "", label: "", affUrl: "", dicUrl: "" });
   const [withPw, setWithPw] = useState(false);
-  const [pass, setPass] = useState("");
+  const dialogs = useDialogs();
   const [msg, setMsg] = useState<string | null>(null);
 
   const allLangs: [string, string][] = [...Object.entries(BUILTIN_LANGS), ...dicts.map((d) => [d.code, d.label] as [string, string])];
@@ -69,14 +70,26 @@ export default function SettingsPage(p: Props) {
   }
 
   async function doBackup() {
-    if (withPw && pass.length < 8) return setMsg("Die Passphrase muss mindestens 8 Zeichen lang sein.");
     try {
+      let passphrase: string | undefined;
+      if (withPw) {
+        const pw = await dialogs.password({
+          title: "Sicherung verschlüsseln",
+          message: "Die Passwörter deiner Konten werden mit dieser Passphrase verschlüsselt (AES-256). Ohne sie lassen sie sich nicht wiederherstellen – bitte gut merken.",
+          requireRepeat: true,
+          minLength: 8,
+          confirmLabel: "Weiter",
+        });
+        if (pw === null) return;
+        passphrase = pw;
+      }
       const path = await save({ title: "Sicherung speichern", defaultPath: `SlaxxMAIL-Sicherung-${new Date().toISOString().slice(0, 10)}.slaxxbackup`,
         filters: [{ name: "SlaxxMAIL-Sicherung", extensions: ["slaxxbackup"] }] });
       if (!path) return;
-      const b = await createBackup(withPw ? pass : undefined);
+      const b = await createBackup(passphrase);
       await api.writeTextFile(path, JSON.stringify(b, null, 2));
-      setMsg(null); p.toast("Sicherung gespeichert.");
+      setMsg(null);
+      p.toast(passphrase ? "Sicherung (mit verschlüsselten Passwörtern) gespeichert." : "Sicherung gespeichert.");
     } catch (e) {
       setMsg("Sicherung fehlgeschlagen: " + e);
     }
@@ -84,17 +97,60 @@ export default function SettingsPage(p: Props) {
 
   async function doRestore() {
     try {
-      const path = await open({ title: "Sicherung wiederherstellen", filters: [{ name: "SlaxxMAIL-Sicherung", extensions: ["slaxxbackup", "json"] }] });
+      const path = await open({ title: "Sicherung wiederherstellen", multiple: false, directory: false,
+        filters: [{ name: "SlaxxMAIL-Sicherung", extensions: ["slaxxbackup", "json"] }] });
       if (typeof path !== "string") return;
       const b = parseBackup(await api.readTextFile(path));
-      let pw: string | undefined;
-      if (b.secrets) pw = prompt("Diese Sicherung enthält verschlüsselte Passwörter. Passphrase eingeben:") ?? undefined;
-      const r = await restoreBackup(b, pw);
+
+      const existingIds = new Set(p.accounts.map((a) => a.id));
+      const overwritten = b.accounts.filter((a) => existingIds.has(a.id)).length;
+      const ok = await dialogs.confirm({
+        title: "Sicherung wiederherstellen?",
+        message: (
+          <>
+            <p>Sicherung vom <b>{b.createdAt ? new Date(b.createdAt).toLocaleString("de-DE") : "unbekannten Datum"}</b> mit {b.accounts.length} Konto/Konten
+              {b.secrets ? " und verschlüsselten Passwörtern" : ""}.</p>
+            <p>Folgendes wird <b>überschrieben</b>:</p>
+            <ul>
+              <li>deine App-Einstellungen (Design, Ansicht, Signatur, Sprachen)</li>
+              {overwritten > 0 && <li>{overwritten} vorhandene(s) Konto/Konten mit gleicher Kennung</li>}
+              {b.dictionaries.length > 0 && <li>nachgeladene Wörterbücher mit gleichem Sprachcode</li>}
+            </ul>
+            <p className="muted">Andere vorhandene Konten bleiben erhalten. E-Mails auf den Servern sind nicht betroffen.</p>
+          </>
+        ),
+        confirmLabel: "Wiederherstellen",
+        danger: true,
+      });
+      if (!ok) return;
+
+      let passwords: Record<string, string> = {};
+      if (b.secrets) {
+        const pw = await dialogs.password({
+          title: "Passphrase eingeben",
+          message: "Diese Sicherung enthält verschlüsselte Passwörter. Gib die Passphrase ein, die du beim Erstellen der Sicherung gewählt hast.",
+          confirmLabel: "Entschlüsseln",
+          skipLabel: "Ohne Passwörter wiederherstellen",
+          validate: async (candidate) => {
+            try {
+              passwords = await decryptSecrets(b, candidate);
+              return null;
+            } catch (err) {
+              return err instanceof Error ? err.message : String(err);
+            }
+          },
+        });
+        if (pw === null) return;
+        if (pw === "") passwords = {};
+      }
+
+      const r = await restoreBackup(b, passwords);
       setDicts(store.dicts());
-      setMsg(`${r.accounts} Konto/Konten und ${r.passwords} Passwort/Passwörter wiederhergestellt.`);
+      setMsg(`${r.accounts} Konto/Konten und ${r.passwords} Passwort/Passwörter wiederhergestellt.` +
+        (b.secrets && r.passwords === 0 ? " Passwörter bitte unter „Konten → Bearbeiten“ neu eingeben." : ""));
       p.onRestored();
     } catch (e) {
-      setMsg("Wiederherstellung fehlgeschlagen: " + e);
+      setMsg("Wiederherstellung fehlgeschlagen: " + (e instanceof Error ? e.message : String(e)));
     }
   }
 
@@ -167,7 +223,7 @@ export default function SettingsPage(p: Props) {
         <p>Sichert Konten-Einstellungen, App-Einstellungen und nachgeladene Wörterbücher in eine <code>.slaxxbackup</code>-Datei.
           E-Mails selbst bleiben auf dem Server und werden nicht gesichert.</p>
         <label className="check"><input type="checkbox" checked={withPw} onChange={(e) => setWithPw(e.target.checked)} /> Passwörter mitsichern (AES-256-verschlüsselt)</label>
-        {withPw && <label>Passphrase (mind. 8 Zeichen)<input type="password" value={pass} onChange={(e) => setPass(e.target.value)} /></label>}
+        {withPw && <p className="muted small">Die Passphrase (mind. 8 Zeichen) wird beim Erstellen abgefragt.</p>}
         <div className="actions">
           <button className="btn" onClick={doRestore}>Wiederherstellen …</button>
           <button className="btn primary" onClick={doBackup}>Sicherung erstellen …</button>

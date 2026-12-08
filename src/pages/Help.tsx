@@ -29,10 +29,10 @@ export default function HelpPage() {
 
       <h2>Nachrichten löschen</h2>
       <p>Markiere eine Nachricht und klicke auf <b>🗑️ Löschen</b> oder drücke die Taste <b>Entf</b> – auf dem Mac <b>⌫</b> (Backspace)
-        bzw. <b>Fn + ⌫</b>. Das Tastenkürzel wirkt nicht, solange du in einem Eingabefeld oder im Verfassen-Fenster schreibst.</p>
+        bzw. <b>Fn + ⌫</b>. Das Tastenkürzel wirkt nicht, solange du in einem Eingabefeld schreibst oder ein Fenster bzw. eine Abfrage geöffnet ist.</p>
       <ul>
         <li>Die Nachricht wird in den <b>Papierkorb</b> ihres Kontos verschoben – auch im gemeinsamen Posteingang.</li>
-        <li>Liegt sie bereits im Papierkorb oder hat das Konto keinen Papierkorb, wird sie nach einer Sicherheitsabfrage <b>endgültig gelöscht</b>.</li>
+        <li>Liegt sie bereits im Papierkorb oder hat das Konto keinen Papierkorb, wird sie nach einer Sicherheitsabfrage <b>endgültig gelöscht</b> (Enter bestätigt, Esc bricht ab).</li>
         <li>Danach wird automatisch die nächste Nachricht angezeigt.</li>
       </ul>
 
@@ -41,8 +41,19 @@ export default function HelpPage() {
         einen Vorschlag ersetzt das Wort. Weitere Sprachen lädst du unter <b>Einstellungen → Rechtschreibprüfung</b> per URL oder Datei nach.</p>
 
       <h2>Sicherung &amp; Wiederherstellung</h2>
-      <p>Unter <b>Einstellungen → Sicherung</b> exportierst du Konten, Einstellungen und Wörterbücher in eine Datei. Passwörter werden nur auf Wunsch
-        und dann mit deiner Passphrase verschlüsselt (AES-256-GCM, PBKDF2) gesichert. Ohne Passphrase lassen sie sich nicht wiederherstellen.</p>
+      <p>Unter <b>Einstellungen → Sicherung &amp; Wiederherstellung</b> exportierst du Konten, Einstellungen und Wörterbücher in eine
+        <code>.slaxxbackup</code>-Datei. Der Speicherort wird über den normalen Datei-Dialog deines Systems gewählt.</p>
+      <ul>
+        <li><b>Passwörter mitsichern</b>: Nach dem Klick auf „Sicherung erstellen …“ öffnet sich ein Fenster für die Passphrase
+          (mindestens 8 Zeichen, zur Kontrolle zweimal eingeben). Mit 👁️ kannst du die Eingabe anzeigen oder verbergen.
+          Die Passwörter werden mit AES-256-GCM (Schlüssel per PBKDF2) verschlüsselt.</li>
+        <li><b>Wiederherstellen</b>: Datei auswählen, die Sicherheitsabfrage bestätigen – sie zeigt, was überschrieben wird
+          (App-Einstellungen, Konten mit gleicher Kennung, Wörterbücher mit gleichem Sprachcode). Andere Konten bleiben erhalten.</li>
+        <li>Enthält die Sicherung Passwörter, wirst du nach der Passphrase gefragt. Bei einer falschen Eingabe erscheint ein Hinweis
+          und du kannst es sofort erneut versuchen. Hast du die Passphrase vergessen, wähle <b>„Ohne Passwörter wiederherstellen“</b>
+          und gib die Passwörter danach unter „Konten → Bearbeiten“ neu ein.</li>
+        <li>In allen Abfragen bestätigt <b>Enter</b>, <b>Esc</b> bricht ab.</li>
+      </ul>
 
       <h2>Probleme lösen</h2>
       <ul>

@@ -57,33 +57,45 @@ export async function createBackup(passphrase?: string): Promise<BackupFile> {
 }
 
 export function parseBackup(text: string): BackupFile {
-  const b = JSON.parse(text) as BackupFile;
-  if (b.format !== "slaxxmail-backup") throw new Error("Keine gültige SlaxxMAIL-Sicherung.");
+  let b: BackupFile;
+  try {
+    b = JSON.parse(text) as BackupFile;
+  } catch {
+    throw new Error("Die Datei ist keine gültige SlaxxMAIL-Sicherung.");
+  }
+  if (!b || b.format !== "slaxxmail-backup") throw new Error("Die Datei ist keine gültige SlaxxMAIL-Sicherung.");
+  if (!Array.isArray(b.accounts)) b.accounts = [];
+  if (!Array.isArray(b.dictionaries)) b.dictionaries = [];
   return b;
 }
 
-/** Stellt eine Sicherung wieder her. Bestehende Konten mit gleicher ID werden überschrieben. */
-export async function restoreBackup(b: BackupFile, passphrase?: string): Promise<{ accounts: number; passwords: number }> {
-  let passwords = 0;
-  if (b.secrets) {
-    if (!passphrase) throw new Error("Diese Sicherung enthält verschlüsselte Passwörter – bitte Passphrase angeben.");
-    const key = await deriveKey(passphrase, unb64(b.secrets.salt));
-    let plain: ArrayBuffer;
-    try {
-      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(b.secrets.iv) }, key, unb64(b.secrets.data));
-    } catch {
-      throw new Error("Passphrase falsch oder Datei beschädigt.");
-    }
-    const pw = JSON.parse(new TextDecoder().decode(plain)) as Record<string, string>;
-    for (const [id, p] of Object.entries(pw)) {
-      await api.setPassword(id, p);
-      passwords++;
-    }
+/** Entschlüsselt die mitgesicherten Passwörter. Wirft bei falscher Passphrase. */
+export async function decryptSecrets(b: BackupFile, passphrase: string): Promise<Record<string, string>> {
+  if (!b.secrets) return {};
+  const key = await deriveKey(passphrase, unb64(b.secrets.salt));
+  let plain: ArrayBuffer;
+  try {
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(b.secrets.iv) }, key, unb64(b.secrets.data));
+  } catch {
+    throw new Error("Die Passphrase ist falsch (oder die Datei ist beschädigt).");
+  }
+  return JSON.parse(new TextDecoder().decode(plain)) as Record<string, string>;
+}
+
+/**
+ * Stellt eine Sicherung wieder her. Bestehende Konten mit gleicher ID werden überschrieben.
+ * `passwords` = Ergebnis von decryptSecrets (leer = Passwörter nicht wiederherstellen).
+ */
+export async function restoreBackup(b: BackupFile, passwords: Record<string, string> = {}): Promise<{ accounts: number; passwords: number }> {
+  let count = 0;
+  for (const [id, p] of Object.entries(passwords)) {
+    await api.setPassword(id, p);
+    count++;
   }
   const existing = store.accounts().filter((a) => !b.accounts.some((n) => n.id === a.id));
   store.saveAccounts([...existing, ...b.accounts]);
-  store.saveSettings(b.settings);
+  if (b.settings) store.saveSettings({ ...store.settings(), ...b.settings });
   const dicts = store.dicts().filter((d) => !b.dictionaries.some((n) => n.code === d.code));
   store.saveDicts([...dicts, ...b.dictionaries]);
-  return { accounts: b.accounts.length, passwords };
+  return { accounts: b.accounts.length, passwords: count };
 }

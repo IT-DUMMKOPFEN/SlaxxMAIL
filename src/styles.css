@@ -170,3 +170,14 @@ details summary { cursor: pointer; color: var(--accent); }
 .issue { display: inline-block; margin: 2px 10px 2px 0; }
 .issue u { text-decoration: wavy underline var(--danger); }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--accent2); color: #fff; padding: 10px 18px; border-radius: 10px; box-shadow: var(--glow); z-index: 20; }
+
+/* Eigene Dialoge (Bestätigung / Passphrase) – liegen über allen anderen Fenstern */
+.dialog-layer { z-index: 30; }
+.modal.dialog { width: min(460px, 94vw); }
+.dialog-msg { line-height: 1.55; }
+.dialog-msg p { margin: 0 0 8px; }
+.dialog-msg ul { margin: 0 0 8px; padding-left: 20px; }
+.pw-field { display: flex; align-items: center; gap: 4px; }
+.pw-field input { flex: 1; }
+.btn.danger-solid { background: var(--danger); color: #fff; border: 0; }
+.btn.danger-solid:hover { filter: brightness(1.08); }

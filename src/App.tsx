@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, inTauri } from "./api";
 import { AccountDialog, Composer } from "./components";
+import { anyModalOpen, useDialogs } from "./dialogs";
 import { store, trashCache } from "./store";
 import type { Account, ComposeDraft, FullMessage, MessageSummary, Settings } from "./types";
 import SettingsPage from "./pages/Settings";
@@ -46,6 +47,7 @@ export default function App() {
   const [accountDlg, setAccountDlg] = useState<{ initial?: Account } | null>(null);
   const [draft, setDraft] = useState<ComposeDraft | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const dialogs = useDialogs();
 
   const setSettings = (s: Settings) => { setSettingsState(s); store.saveSettings(s); };
   const setAccounts = (a: Account[]) => { setAccountsState(a); store.saveAccounts(a); };
@@ -135,7 +137,13 @@ export default function App() {
       const permanent = !trash || trash === m.folder;
       if (permanent) {
         const why = trash ? "Die Nachricht liegt bereits im Papierkorb." : `Das Konto „${acc.name}“ hat keinen Papierkorb.`;
-        if (!confirm(`${why}\n\n„${m.subject}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.`)) return;
+        const ok = await dialogs.confirm({
+          title: "Endgültig löschen?",
+          message: <><p>{why}</p><p>„<b>{m.subject}</b>“ endgültig löschen? Das kann nicht rückgängig gemacht werden.</p></>,
+          confirmLabel: "Endgültig löschen",
+          danger: true,
+        });
+        if (!ok) return;
       }
       // Sofort aus der Liste entfernen und die nächste Nachricht auswählen
       const idx = visible.findIndex((x) => x.uid === m.uid && x.accountId === m.accountId && x.folder === m.folder);
@@ -155,9 +163,12 @@ export default function App() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
-      if (e.metaKey || e.ctrlKey || e.altKey || page !== "mail" || draft || accountDlg || !current) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (page !== "mail" || draft || accountDlg || !current || anyModalOpen()) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || t.closest("input, textarea, select, [contenteditable], .modal"))) return;
+      if (t && (t.isContentEditable || t.closest("input, textarea, select, [contenteditable], .modal, .modal-backdrop"))) return;
+      const a = document.activeElement as HTMLElement | null;
+      if (a && (a.isContentEditable || a.matches("input, textarea, select"))) return;
       e.preventDefault();
       deleteCurrent();
     }
@@ -166,7 +177,13 @@ export default function App() {
   });
 
   async function removeAccount(a: Account) {
-    if (!confirm(`Konto „${a.name}“ wirklich entfernen? (Mails auf dem Server bleiben erhalten)`)) return;
+    const ok = await dialogs.confirm({
+      title: "Konto entfernen?",
+      message: <><p>Konto „<b>{a.name}</b>“ ({a.email}) wirklich aus SlaxxMAIL entfernen?</p><p className="muted">Das gespeicherte Passwort wird gelöscht. Die E-Mails auf dem Server bleiben erhalten.</p></>,
+      confirmLabel: "Entfernen",
+      danger: true,
+    });
+    if (!ok) return;
     await api.deletePassword(a.id).catch(() => undefined);
     setAccounts(accounts.filter((x) => x.id !== a.id));
     if (sel.accountId === a.id) setSel({ accountId: "*", folder: "INBOX" });
