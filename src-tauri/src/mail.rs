@@ -215,6 +215,89 @@ pub fn fetch_message(acc: &Account, folder: &str, uid: u32) -> Result<FullMessag
     })
 }
 
+/// Ergebnis eines Löschvorgangs: "moved" (in den Papierkorb) oder "deleted" (endgültig).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteResult {
+    pub action: String,
+    pub trash: Option<String>,
+}
+
+const TRASH_NAMES: &[&str] = &[
+    "Trash", "Papierkorb", "Gelöschte Elemente", "Deleted Items", "Deleted Messages",
+    "[Gmail]/Papierkorb", "[Gmail]/Trash", "[Google Mail]/Papierkorb", "[Google Mail]/Trash", "INBOX.Trash",
+];
+
+/// Sucht den Papierkorb: zuerst per SPECIAL-USE-Attribut \Trash, sonst über gängige Namen.
+fn find_trash(s: &mut Session) -> Result<Option<String>, String> {
+    let names = s.list(None, Some("*")).map_err(err)?;
+    let by_attr = names.iter().find(|n| {
+        n.attributes().iter().any(|a| matches!(a, imap::types::NameAttribute::Custom(c) if c.eq_ignore_ascii_case("\\Trash")))
+    });
+    if let Some(n) = by_attr {
+        return Ok(Some(n.name().to_string()));
+    }
+    for cand in TRASH_NAMES {
+        if let Some(n) = names.iter().find(|n| n.name().eq_ignore_ascii_case(cand)) {
+            return Ok(Some(n.name().to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// Gibt den Papierkorb des Kontos zurück (None = keiner vorhanden).
+pub fn trash_folder(acc: &Account) -> Result<Option<String>, String> {
+    let mut s = session(acc, None)?;
+    let t = find_trash(&mut s);
+    let _ = s.logout();
+    t
+}
+
+/// Löscht eine Nachricht: Verschieben in den Papierkorb oder – wenn sie schon dort liegt,
+/// es keinen Papierkorb gibt oder `permanent` gesetzt ist – endgültig löschen.
+pub fn delete_message(acc: &Account, folder: &str, uid: u32, permanent: bool) -> Result<DeleteResult, String> {
+    let mut s = session(acc, None)?;
+    let result = (|| {
+        let trash = find_trash(&mut s)?;
+        let caps = s.capabilities().map_err(err)?;
+        let has_move = caps.has_str("MOVE");
+        let has_uidplus = caps.has_str("UIDPLUS");
+        drop(caps);
+        s.select(folder).map_err(err)?;
+        let uid_s = uid.to_string();
+        let in_trash = trash.as_deref().is_some_and(|t| t == folder);
+        match trash {
+            Some(t) if !permanent && !in_trash => {
+                if has_move {
+                    s.uid_mv(&uid_s, &t).map_err(|e| format!("Verschieben in den Papierkorb fehlgeschlagen: {e}"))?;
+                } else {
+                    s.uid_copy(&uid_s, &t).map_err(|e| format!("Kopieren in den Papierkorb fehlgeschlagen: {e}"))?;
+                    s.uid_store(&uid_s, "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+                    expunge(&mut s, &uid_s, has_uidplus)?;
+                }
+                Ok(DeleteResult { action: "moved".into(), trash: Some(t) })
+            }
+            t => {
+                s.uid_store(&uid_s, "+FLAGS.SILENT (\\Deleted)").map_err(|e| format!("Löschen fehlgeschlagen: {e}"))?;
+                expunge(&mut s, &uid_s, has_uidplus)?;
+                Ok(DeleteResult { action: "deleted".into(), trash: t })
+            }
+        }
+    })();
+    let _ = s.logout();
+    result
+}
+
+/// Mit UIDPLUS nur die eine Nachricht entfernen, sonst klassisches EXPUNGE.
+fn expunge(s: &mut Session, uid_s: &str, has_uidplus: bool) -> Result<(), String> {
+    if has_uidplus {
+        s.uid_expunge(uid_s).map_err(err)?;
+    } else {
+        s.expunge().map_err(err)?;
+    }
+    Ok(())
+}
+
 // ---------- SMTP ----------
 fn smtp_transport(acc: &Account, password: &str) -> Result<SmtpTransport, String> {
     let creds = Credentials::new(acc.username.clone(), password.to_string());

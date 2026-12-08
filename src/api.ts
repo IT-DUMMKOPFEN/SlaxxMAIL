@@ -19,6 +19,9 @@ export const api = {
     call<MessageSummary[]>("fetch_messages", { account, folder, limit }),
   fetchMessage: (account: Account, folder: string, uid: number) =>
     call<FullMessage>("fetch_message", { account, folder, uid }),
+  trashFolder: (account: Account) => call<string | null>("trash_folder", { account }),
+  deleteMessage: (account: Account, folder: string, uid: number, permanent: boolean) =>
+    call<{ action: "moved" | "deleted"; trash: string | null }>("delete_message", { account, folder, uid, permanent }),
   sendMail: (
     account: Account,
     mail: { to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; inReplyTo?: string },

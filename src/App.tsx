@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, inTauri } from "./api";
 import { AccountDialog, Composer } from "./components";
-import { store } from "./store";
+import { store, trashCache } from "./store";
 import type { Account, ComposeDraft, FullMessage, MessageSummary, Settings } from "./types";
 import SettingsPage from "./pages/Settings";
 import HelpPage from "./pages/Help";
@@ -120,6 +120,51 @@ export default function App() {
     });
   }
 
+  // Löschen: in den Papierkorb verschieben; im Papierkorb oder ohne Papierkorb endgültig (mit Rückfrage)
+  async function deleteCurrent() {
+    if (!current) return;
+    const m = current.sum;
+    const acc = accById(m.accountId);
+    if (!acc) return;
+    try {
+      let trash = trashCache.get(acc.id);
+      if (trash === undefined) {
+        trash = await api.trashFolder(acc);
+        trashCache.set(acc.id, trash);
+      }
+      const permanent = !trash || trash === m.folder;
+      if (permanent) {
+        const why = trash ? "Die Nachricht liegt bereits im Papierkorb." : `Das Konto „${acc.name}“ hat keinen Papierkorb.`;
+        if (!confirm(`${why}\n\n„${m.subject}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.`)) return;
+      }
+      // Sofort aus der Liste entfernen und die nächste Nachricht auswählen
+      const idx = visible.findIndex((x) => x.uid === m.uid && x.accountId === m.accountId && x.folder === m.folder);
+      const next = visible[idx + 1] ?? visible[idx - 1];
+      setMessages((list) => list.filter((x) => !(x.uid === m.uid && x.accountId === m.accountId && x.folder === m.folder)));
+      if (next) open(next); else setCurrent(null);
+      const r = await api.deleteMessage(acc, m.folder, m.uid, permanent);
+      setToast(r.action === "moved" ? "In den Papierkorb verschoben." : "Nachricht endgültig gelöscht.");
+    } catch (e) {
+      setError(`Löschen fehlgeschlagen: ${e}`);
+      trashCache.delete(acc.id);
+      refresh();
+    }
+  }
+
+  // Tastenkürzel Entf / Backspace (Mac: ⌫ bzw. Fn+⌫) – nicht in Eingabefeldern oder offenen Dialogen
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.metaKey || e.ctrlKey || e.altKey || page !== "mail" || draft || accountDlg || !current) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || t.closest("input, textarea, select, [contenteditable], .modal"))) return;
+      e.preventDefault();
+      deleteCurrent();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   async function removeAccount(a: Account) {
     if (!confirm(`Konto „${a.name}“ wirklich entfernen? (Mails auf dem Server bleiben erhalten)`)) return;
     await api.deletePassword(a.id).catch(() => undefined);
@@ -232,6 +277,7 @@ export default function App() {
                   <button className="btn" onClick={() => compose("reply")} disabled={!current.full}>↩️ Antworten</button>
                   <button className="btn" onClick={() => compose("replyAll")} disabled={!current.full}>↩️↩️ Allen antworten</button>
                   <button className="btn" onClick={() => compose("forward")} disabled={!current.full}>➡️ Weiterleiten</button>
+                  <button className="btn danger" onClick={deleteCurrent} title="Löschen (Entf / ⌫)">🗑️ Löschen</button>
                 </div>
                 <h1 className="msg-subject">{current.sum.subject}</h1>
                 {!current.full ? <p className="muted">Nachricht wird geladen …</p> : (

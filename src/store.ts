@@ -29,3 +29,6 @@ export const store = {
 };
 
 export const uid = () => crypto.randomUUID();
+
+/** Zwischenspeicher (nur im Speicher) für den Papierkorb-Ordner je Konto; null = kein Papierkorb. */
+export const trashCache = new Map<string, string | null>();

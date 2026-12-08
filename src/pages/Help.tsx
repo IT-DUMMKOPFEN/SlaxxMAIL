@@ -27,6 +27,15 @@ export default function HelpPage() {
       <p>Mit <b>Verfassen</b> schreibst du eine neue Nachricht. Bei einer geöffneten Nachricht stehen <b>Antworten</b>,
         <b> Allen antworten</b> und <b>Weiterleiten</b> zur Verfügung. Mehrere Empfänger trennst du mit Komma oder Semikolon.</p>
 
+      <h2>Nachrichten löschen</h2>
+      <p>Markiere eine Nachricht und klicke auf <b>🗑️ Löschen</b> oder drücke die Taste <b>Entf</b> – auf dem Mac <b>⌫</b> (Backspace)
+        bzw. <b>Fn + ⌫</b>. Das Tastenkürzel wirkt nicht, solange du in einem Eingabefeld oder im Verfassen-Fenster schreibst.</p>
+      <ul>
+        <li>Die Nachricht wird in den <b>Papierkorb</b> ihres Kontos verschoben – auch im gemeinsamen Posteingang.</li>
+        <li>Liegt sie bereits im Papierkorb oder hat das Konto keinen Papierkorb, wird sie nach einer Sicherheitsabfrage <b>endgültig gelöscht</b>.</li>
+        <li>Danach wird automatisch die nächste Nachricht angezeigt.</li>
+      </ul>
+
       <h2>Rechtschreibprüfung</h2>
       <p>Deutsch und Englisch sind mitgeliefert. Unter dem Textfeld werden unbekannte Wörter mit Vorschlägen angezeigt – ein Klick auf
         einen Vorschlag ersetzt das Wort. Weitere Sprachen lädst du unter <b>Einstellungen → Rechtschreibprüfung</b> per URL oder Datei nach.</p>
@@ -44,7 +53,7 @@ export default function HelpPage() {
       </ul>
 
       <h2>Tastatur &amp; Darstellung</h2>
-      <p>Tag-/Nachtmodus schaltest du unten links um. HTML-Mails werden aus Sicherheitsgründen in einem abgeschotteten Bereich ohne Skripte angezeigt.</p>
+      <p><b>Entf</b> bzw. <b>⌫</b> (Mac) löscht die geöffnete Nachricht. Tag-/Nachtmodus schaltest du unten links um. HTML-Mails werden aus Sicherheitsgründen in einem abgeschotteten Bereich ohne Skripte angezeigt.</p>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 mod mail;
-use mail::{err, Account, FullMessage, MessageSummary, Outgoing};
+use mail::{err, Account, DeleteResult, FullMessage, MessageSummary, Outgoing};
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
@@ -34,6 +34,14 @@ async fn fetch_message(account: Account, folder: String, uid: u32) -> Result<Ful
     blocking(move || mail::fetch_message(&account, &folder, uid)).await
 }
 #[tauri::command]
+async fn trash_folder(account: Account) -> Result<Option<String>, String> {
+    blocking(move || mail::trash_folder(&account)).await
+}
+#[tauri::command]
+async fn delete_message(account: Account, folder: String, uid: u32, permanent: bool) -> Result<DeleteResult, String> {
+    blocking(move || mail::delete_message(&account, &folder, uid, permanent)).await
+}
+#[tauri::command]
 async fn send_mail(account: Account, mail: Outgoing) -> Result<(), String> {
     blocking(move || mail::send_mail(&account, &mail)).await
 }
@@ -60,6 +68,8 @@ pub fn run() {
             list_folders,
             fetch_messages,
             fetch_message,
+            trash_folder,
+            delete_message,
             send_mail,
             write_text_file,
             read_text_file
