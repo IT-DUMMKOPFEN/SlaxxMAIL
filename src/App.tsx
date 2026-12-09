@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, inTauri } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, inTauri, onSyncChanged, onSyncProgress } from "./api";
 import { AccountDialog, Composer } from "./components";
 import { anyModalOpen, useDialogs } from "./dialogs";
 import { store, trashCache } from "./store";
-import type { Account, ComposeDraft, FullMessage, MessageSummary, Settings } from "./types";
+import type { Account, ComposeDraft, FolderInfo, FullMessage, MessageSummary, Settings, SyncProgress } from "./types";
 import SettingsPage from "./pages/Settings";
 import HelpPage from "./pages/Help";
 import InfoPage from "./pages/Info";
@@ -24,10 +24,39 @@ const FOLDER_DE: Record<string, string> = {
   inbox: "Posteingang", sent: "Gesendet", "sent items": "Gesendet", "sent messages": "Gesendet", drafts: "Entwürfe",
   trash: "Papierkorb", "deleted items": "Papierkorb", junk: "Spam", spam: "Spam", archive: "Archiv",
 };
-const folderLabel = (f: string) => {
-  const last = f.split(/[/.]/).pop() ?? f;
-  return FOLDER_DE[last.toLowerCase()] ?? last;
+const SPECIAL_DE: Record<string, string> = {
+  "\\sent": "Gesendet", "\\trash": "Papierkorb", "\\junk": "Spam", "\\drafts": "Entwürfe",
+  "\\all": "Alle Nachrichten", "\\archive": "Archiv", "\\flagged": "Markiert",
 };
+const folderLabel = (f: string, special = "") => {
+  if (f.toUpperCase() === "INBOX") return "Posteingang";
+  const last = f.split(/[/.]/).pop() ?? f;
+  return SPECIAL_DE[special.toLowerCase()] ?? FOLDER_DE[last.toLowerCase()] ?? last;
+};
+
+/** Seitengröße der Nachrichtenliste – beim Scrollen wird nachgeladen. */
+const PAGE = 100;
+/** Automatischer Abgleich aller Konten */
+const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+
+/** HTML-Mails: Content-Security-Policy blockiert Bilder (und alles Nachladen) – außer auf Wunsch. */
+const CSP_BLOCK = "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; media-src 'none'; font-src 'none'";
+const CSP_ALLOW = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:; media-src 'none'; font-src data:";
+const mailDoc = (html: string, images: boolean) =>
+  `<meta http-equiv="Content-Security-Policy" content="${images ? CSP_ALLOW : CSP_BLOCK}"><meta charset="utf-8">${html}`;
+
+type Scope = "folder" | "account" | "all";
+const msgKey = (m: { accountId: string; folder: string; uid: number }) => `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+
+function syncText(p: SyncProgress, name: string): string | null {
+  const n = (x: number) => x.toLocaleString("de-DE");
+  switch (p.phase) {
+    case "folders": return `${name}: Ordner werden gelesen …`;
+    case "headers": return `${name}: ${folderLabel(p.folder)} – ${n(p.done)} / ${n(p.total)} Nachrichten`;
+    case "bodies": return `${name}: Texte werden gespeichert – ${n(p.done)} / ${n(p.total)}`;
+    default: return null;
+  }
+}
 
 const quote = (m: FullMessage) =>
   `\n\n\nAm ${new Date(m.date * 1000).toLocaleString("de-DE")} schrieb ${m.from}:\n` +
@@ -37,13 +66,19 @@ export default function App() {
   const [settings, setSettingsState] = useState<Settings>(store.settings());
   const [accounts, setAccountsState] = useState<Account[]>(store.accounts());
   const [page, setPage] = useState<Page>("mail");
-  const [folders, setFolders] = useState<Record<string, string[]>>({});
+  const [folders, setFolders] = useState<Record<string, FolderInfo[]>>({});
   const [sel, setSel] = useState<Sel>({ accountId: "*", folder: "INBOX" });
   const [messages, setMessages] = useState<MessageSummary[]>([]);
-  const [current, setCurrent] = useState<{ sum: MessageSummary; full?: FullMessage } | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  /** imagesHtml: undefined = Bilder werden geladen, null = keine nachladbaren Bilder (gespeichertes HTML genügt) */
+  const [current, setCurrent] = useState<{ sum: MessageSummary; full?: FullMessage; images?: boolean; imagesHtml?: string | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<Scope>("folder");
+  const [sync, setSync] = useState<Record<string, SyncProgress>>({});
   const [accountDlg, setAccountDlg] = useState<{ initial?: Account } | null>(null);
   const [draft, setDraft] = useState<ComposeDraft | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -56,14 +91,12 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = settings.theme; }, [settings.theme]);
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); } }, [toast]);
 
-  // Ordner laden (für getrennte Ansicht)
-  useEffect(() => {
+  // ---------- Ordner aus der lokalen Datenbank ----------
+  const loadFolders = useCallback((accountId: string) => {
     if (!inTauri()) return;
-    accounts.forEach((a) => {
-      if (folders[a.id]) return;
-      api.listFolders(a).then((f) => setFolders((x) => ({ ...x, [a.id]: f }))).catch(() => setFolders((x) => ({ ...x, [a.id]: ["INBOX"] })));
-    });
-  }, [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+    api.dbFolders(accountId).then((f) => setFolders((x) => ({ ...x, [accountId]: f }))).catch(() => undefined);
+  }, []);
+  useEffect(() => { accounts.forEach((a) => loadFolders(a.id)); }, [accounts, loadFolders]);
 
   // Wechsel der Ansicht: passende Auswahl setzen
   useEffect(() => {
@@ -71,30 +104,141 @@ export default function App() {
     else if (accounts[0]) setSel({ accountId: accounts[0].id, folder: "INBOX" });
   }, [settings.viewMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const refresh = useCallback(async () => {
-    if (!accounts.length || !inTauri()) { setMessages([]); return; }
-    setLoading(true); setError(null);
-    const targets = sel.accountId === "*" ? accounts : accounts.filter((a) => a.id === sel.accountId);
-    const results = await Promise.allSettled(targets.map((a) => api.fetchMessages(a, sel.folder, settings.messageLimit)));
-    const all: MessageSummary[] = [];
-    const errs: string[] = [];
-    results.forEach((r, i) => r.status === "fulfilled" ? all.push(...r.value) : errs.push(`${targets[i].name}: ${r.reason}`));
-    all.sort((a, b) => b.date - a.date);
-    setMessages(all);
-    setError(errs.length ? errs.join(" · ") : null);
-    setLoading(false);
-  }, [accounts, sel, settings.messageLimit]);
+  // ---------- Abgleich mit den Servern ----------
+  const syncAll = useCallback(() => {
+    if (!inTauri()) return;
+    store.accounts().forEach((a) => api.syncAccount(a).catch(() => undefined));
+  }, []);
 
-  useEffect(() => { setCurrent(null); refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!inTauri()) return;
+    // Reste entfernter Konten aufräumen, dann alle Konten abgleichen
+    api.purgeUnknownAccounts(store.accounts().map((a) => a.id)).catch(() => undefined).finally(syncAll);
+    const t = setInterval(syncAll, SYNC_INTERVAL_MS);
+    return () => clearInterval(t);
+  }, [syncAll]);
 
+  useEffect(() => {
+    const un = onSyncProgress((p) => setSync((x) => ({ ...x, [p.accountId]: p })));
+    return () => { un.then((f) => f()); };
+  }, []);
+
+  // ---------- Nachrichtenliste (Ordner oder Suche), seitenweise ----------
+  const searchScope = useMemo(() => {
+    const acc = sel.accountId === "*" ? null : sel.accountId;
+    if (scope === "all") return { accountId: null, folder: null };
+    if (scope === "account") return { accountId: acc, folder: null };
+    return { accountId: acc, folder: sel.folder };
+  }, [scope, sel]);
+
+  const listReq = useRef(0);
+  const messagesRef = useRef<MessageSummary[]>([]);
+  messagesRef.current = messages;
+  const loadingMore = useRef(false);
+
+  const loadList = useCallback(async (mode: "reset" | "more" | "refresh") => {
+    if (!inTauri() || !accounts.length) { setMessages([]); setTotal(null); setHasMore(false); return; }
+    if (mode === "more") { if (loadingMore.current) return; loadingMore.current = true; }
+    const req = ++listReq.current;
+    const offset = mode === "more" ? messagesRef.current.length : 0;
+    const limit = mode === "refresh" ? Math.max(PAGE, messagesRef.current.length) : PAGE;
+    if (mode !== "refresh") setLoading(true);
+    try {
+      const q = query.trim();
+      const page = q
+        ? await api.searchMessages(q, searchScope.accountId, searchScope.folder, offset, limit)
+        : await api.listMessages(sel.accountId === "*" ? null : sel.accountId, sel.folder, offset, limit);
+      if (req !== listReq.current) return;
+      setMessages((old) => (mode === "more" ? [...old, ...page.messages] : page.messages));
+      setTotal(page.total);
+      setHasMore(page.hasMore);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      if (mode === "more") loadingMore.current = false;
+      if (req === listReq.current) setLoading(false);
+    }
+  }, [accounts.length, query, searchScope, sel]);
+
+  // Suche leicht verzögert starten
+  useEffect(() => { const t = setTimeout(() => setQuery(search), 250); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setCurrent(null); }, [sel]);
+  useEffect(() => { loadList("reset"); }, [loadList]);
+
+  // Neue Daten aus dem Abgleich: Liste und Ordnerzähler aktualisieren (gebündelt)
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Set<string>();
+    const un = onSyncChanged((c) => {
+      pending.add(c.accountId);
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        pending.forEach((id) => loadFolders(id));
+        pending.clear();
+        loadListRef.current("refresh");
+      }, 700);
+    });
+    return () => { un.then((f) => f()); if (timer) clearTimeout(timer); };
+  }, [loadFolders]);
+
+  function onListScroll(e: React.UIEvent<HTMLElement>) {
+    const el = e.currentTarget;
+    if (hasMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 400) loadList("more");
+  }
+
+  // ---------- Nachricht öffnen ----------
+  const openKey = useRef("");
   async function open(m: MessageSummary) {
+    const key = msgKey(m);
+    openKey.current = key;
     setCurrent({ sum: m });
     const acc = accById(m.accountId);
     if (!acc) return;
     try {
-      const full = await api.fetchMessage(acc, m.folder, m.uid);
-      setCurrent({ sum: m, full });
-      setMessages((list) => list.map((x) => (x === m ? { ...x, seen: true } : x)));
+      const full = await api.getMessage(acc, m.folder, m.uid);
+      if (openKey.current !== key) return;
+      setCurrent({ sum: m, full, images: false });
+      if (settings.showImages && full.hasImages) showImages(m, full);
+      if (!m.seen) {
+        setMessages((list) => list.map((x) => (msgKey(x) === key ? { ...x, seen: true } : x)));
+        api.markSeen(acc, m.folder, m.uid, true).then(() => loadFolders(acc.id)).catch(() => undefined);
+      }
+    } catch (e) {
+      if (openKey.current === key) setError(String(e));
+    }
+  }
+
+  /** Bilder nur für diese Nachricht nachladen (werden nicht gespeichert). */
+  async function showImages(m = current?.sum, full = current?.full) {
+    if (!m || !full) return;
+    const key = msgKey(m);
+    const acc = accById(m.accountId);
+    if (!acc) return;
+    setCurrent({ sum: m, full, images: true, imagesHtml: undefined });
+    try {
+      const html = await api.loadImages(acc, m.folder, m.uid);
+      if (openKey.current === key) setCurrent({ sum: m, full, images: true, imagesHtml: html });
+    } catch (e) {
+      if (openKey.current === key) {
+        setCurrent({ sum: m, full, images: true, imagesHtml: null });
+        setError(`Eingebettete Bilder konnten nicht geladen werden: ${e}`);
+      }
+    }
+  }
+
+  async function markUnread() {
+    if (!current) return;
+    const m = current.sum;
+    const acc = accById(m.accountId);
+    if (!acc) return;
+    try {
+      await api.markSeen(acc, m.folder, m.uid, false);
+      setMessages((list) => list.map((x) => (msgKey(x) === msgKey(m) ? { ...x, seen: false } : x)));
+      loadFolders(acc.id);
+      setToast("Als ungelesen markiert.");
     } catch (e) {
       setError(String(e));
     }
@@ -146,16 +290,18 @@ export default function App() {
         if (!ok) return;
       }
       // Sofort aus der Liste entfernen und die nächste Nachricht auswählen
-      const idx = visible.findIndex((x) => x.uid === m.uid && x.accountId === m.accountId && x.folder === m.folder);
-      const next = visible[idx + 1] ?? visible[idx - 1];
-      setMessages((list) => list.filter((x) => !(x.uid === m.uid && x.accountId === m.accountId && x.folder === m.folder)));
+      const idx = messages.findIndex((x) => msgKey(x) === msgKey(m));
+      const next = messages[idx + 1] ?? messages[idx - 1];
+      setMessages((list) => list.filter((x) => msgKey(x) !== msgKey(m)));
+      setTotal((t) => (t === null ? t : Math.max(0, t - 1)));
       if (next) open(next); else setCurrent(null);
       const r = await api.deleteMessage(acc, m.folder, m.uid, permanent);
       setToast(r.action === "moved" ? "In den Papierkorb verschoben." : "Nachricht endgültig gelöscht.");
+      loadFolders(acc.id);
     } catch (e) {
       setError(`Löschen fehlgeschlagen: ${e}`);
       trashCache.delete(acc.id);
-      refresh();
+      loadList("refresh");
     }
   }
 
@@ -185,14 +331,17 @@ export default function App() {
     });
     if (!ok) return;
     await api.deletePassword(a.id).catch(() => undefined);
+    await api.purgeAccount(a.id).catch(() => undefined);
     setAccounts(accounts.filter((x) => x.id !== a.id));
     if (sel.accountId === a.id) setSel({ accountId: "*", folder: "INBOX" });
   }
 
-  const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? messages.filter((m) => (m.subject + " " + m.from).toLowerCase().includes(q)) : messages;
-  }, [messages, search]);
+  const unread = (accountId: string) => folders[accountId]?.find((f) => f.name.toUpperCase() === "INBOX")?.unread ?? 0;
+  const badge = (n: number) => (n > 0 ? <span className="badge">{n.toLocaleString("de-DE")}</span> : null);
+  const searching = query.trim() !== "";
+  const syncLines = accounts.map((a) => sync[a.id] && syncText(sync[a.id], a.name)).filter(Boolean) as string[];
+  const syncErrors = accounts.filter((a) => sync[a.id]?.phase === "error").map((a) => `${a.name}: ${sync[a.id].message}`);
+  const syncing = syncLines.length > 0;
 
   const nav = (p: Page, label: string, icon: string) => (
     <button className={"nav" + (page === p ? " active" : "")} onClick={() => setPage(p)}>{icon} {label}</button>
@@ -213,13 +362,13 @@ export default function App() {
           {settings.viewMode === "unified" ? (
             <>
               <button className={"folder" + (sel.accountId === "*" && page === "mail" ? " active" : "")} onClick={() => { setPage("mail"); setSel({ accountId: "*", folder: "INBOX" }); }}>
-                📥 Alle Posteingänge
+                📥 <span className="grow">Alle Posteingänge</span>{badge(accounts.reduce((n, a) => n + unread(a.id), 0))}
               </button>
               <div className="section">Konten</div>
               {accounts.map((a) => (
                 <div key={a.id} className="acct-row">
                   <button className={"folder" + (sel.accountId === a.id && page === "mail" ? " active" : "")} onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: "INBOX" }); }}>
-                    <i className="dot" style={{ background: a.color }} /> {a.name}
+                    <i className="dot" style={{ background: a.color }} /> <span className="grow">{a.name}</span>{badge(unread(a.id))}
                   </button>
                 </div>
               ))}
@@ -228,10 +377,10 @@ export default function App() {
             accounts.map((a) => (
               <div key={a.id} className="acct">
                 <div className="acct-head"><i className="dot" style={{ background: a.color }} /> {a.name}</div>
-                {(folders[a.id] ?? ["INBOX"]).map((f) => (
-                  <button key={f} className={"folder sub" + (sel.accountId === a.id && sel.folder === f && page === "mail" ? " active" : "")}
-                    onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: f }); }}>
-                    {folderLabel(f)}
+                {(folders[a.id]?.length ? folders[a.id] : [{ name: "INBOX", special: "", total: 0, unread: 0 }]).map((f) => (
+                  <button key={f.name} title={f.name} className={"folder sub" + (sel.accountId === a.id && sel.folder === f.name && page === "mail" ? " active" : "")}
+                    onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: f.name }); }}>
+                    <span className="grow">{folderLabel(f.name, f.special)}</span>{badge(f.unread)}
                   </button>
                 ))}
               </div>
@@ -253,13 +402,30 @@ export default function App() {
 
       {page === "mail" ? (
         <>
-          <section className="list">
+          <section className="list" onScroll={onListScroll}>
             <div className="list-head">
-              <input className="search" placeholder="🔍 Suchen …" value={search} onChange={(e) => setSearch(e.target.value)} />
-              <button className="icon-btn" onClick={refresh} title="Aktualisieren">{loading ? "⏳" : "⟳"}</button>
+              <div className="search-row">
+                <input className="search" placeholder="🔍 Suchen: Wörter, von:, an:, betreff:, hat:anhang …" value={search}
+                  onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }} />
+                {search && <button className="icon-btn" onClick={() => setSearch("")} title="Suche leeren">✕</button>}
+                <button className="icon-btn" onClick={syncAll} title="Jetzt abgleichen">{syncing ? "⏳" : "⟳"}</button>
+              </div>
+              {search.trim() && (
+                <div className="scope" title="Wo soll gesucht werden?">
+                  <button className={scope === "folder" ? "on" : ""} onClick={() => setScope("folder")}>
+                    {sel.accountId === "*" ? "Alle Posteingänge" : "Dieser Ordner"}
+                  </button>
+                  {sel.accountId !== "*" && (
+                    <button className={scope === "account" ? "on" : ""} onClick={() => setScope("account")}>Dieses Postfach</button>
+                  )}
+                  <button className={scope === "all" ? "on" : ""} onClick={() => setScope("all")}>Alle Postfächer</button>
+                </div>
+              )}
+              {syncLines.map((l) => <div key={l} className="sync-line">🔄 {l}</div>)}
             </div>
             {!inTauri() && <div className="notice">Browser-Vorschau: Mailfunktionen sind nur in der Desktop-App aktiv.</div>}
-            {error && <div className="notice err">{error}</div>}
+            {error && <div className="notice err" onClick={() => setError(null)} title="Ausblenden">{error}</div>}
+            {syncErrors.length > 0 && <div className="notice err">{syncErrors.join(" · ")}</div>}
             {!accounts.length ? (
               <div className="empty">
                 <img src="/icon.png" alt="" />
@@ -267,21 +433,37 @@ export default function App() {
                 <p>Füge dein erstes E-Mail-Konto hinzu, um loszulegen.</p>
                 <button className="btn primary" onClick={() => setAccountDlg({})}>Konto hinzufügen</button>
               </div>
-            ) : visible.length === 0 && !loading ? (
-              <div className="empty"><p>Keine Nachrichten.</p></div>
+            ) : messages.length === 0 && !loading ? (
+              <div className="empty"><p>{searching ? "Keine Treffer." : syncing ? "Nachrichten werden abgeglichen …" : "Keine Nachrichten."}</p></div>
             ) : (
-              visible.map((m) => {
-                const a = accById(m.accountId);
-                const active = current?.sum.uid === m.uid && current.sum.accountId === m.accountId;
-                return (
-                  <button key={m.accountId + m.folder + m.uid} className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
-                    <i className="bar" style={{ background: a?.color }} />
-                    <div className="row1"><span className="from">{m.from || "(unbekannt)"}</span><span className="date">{fmtDate(m.date)}</span></div>
-                    <div className="subject">{m.subject}</div>
-                    {sel.accountId === "*" && <div className="acct-tag">{a?.name}</div>}
-                  </button>
-                );
-              })
+              <>
+                {messages.map((m) => {
+                  const a = accById(m.accountId);
+                  const active = current !== null && msgKey(current.sum) === msgKey(m);
+                  const showAcct = sel.accountId === "*" || (searching && scope === "all");
+                  return (
+                    <button key={msgKey(m)} className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
+                      <i className="bar" style={{ background: a?.color }} />
+                      <div className="row1"><span className="from">{m.from || "(unbekannt)"}</span><span className="date">{m.hasAttachments ? "📎 " : ""}{fmtDate(m.date)}</span></div>
+                      <div className="subject">{m.subject}</div>
+                      {(showAcct || searching) && (
+                        <div className="acct-tag">{[showAcct ? a?.name : null, searching ? folderLabel(m.folder) : null].filter(Boolean).join(" · ")}</div>
+                      )}
+                    </button>
+                  );
+                })}
+                <div className="list-foot">
+                  {hasMore ? (
+                    <button className="btn ghost" onClick={() => loadList("more")}>{loading ? "Lädt …" : "Weitere laden"}</button>
+                  ) : (
+                    <span className="muted small">
+                      {searching
+                        ? `${messages.length.toLocaleString("de-DE")} Treffer`
+                        : `${(total ?? messages.length).toLocaleString("de-DE")} Nachrichten`}
+                    </span>
+                  )}
+                </div>
+              </>
             )}
           </section>
 
@@ -294,6 +476,7 @@ export default function App() {
                   <button className="btn" onClick={() => compose("reply")} disabled={!current.full}>↩️ Antworten</button>
                   <button className="btn" onClick={() => compose("replyAll")} disabled={!current.full}>↩️↩️ Allen antworten</button>
                   <button className="btn" onClick={() => compose("forward")} disabled={!current.full}>➡️ Weiterleiten</button>
+                  <button className="btn" onClick={markUnread} disabled={!current.full}>✉️ Ungelesen</button>
                   <button className="btn danger" onClick={deleteCurrent} title="Löschen (Entf / ⌫)">🗑️ Löschen</button>
                 </div>
                 <h1 className="msg-subject">{current.sum.subject}</h1>
@@ -305,8 +488,16 @@ export default function App() {
                       <div className="muted">{new Date(current.full.date * 1000).toLocaleString("de-DE")}</div>
                       {current.full.attachments.length > 0 && <div className="muted">📎 {current.full.attachments.join(", ")}</div>}
                     </div>
+                    {current.full.html && current.full.hasImages && !current.images && (
+                      <div className="img-bar">
+                        <span>🖼️ Bilder in dieser Nachricht wurden blockiert.</span>
+                        <button className="btn" onClick={() => showImages()}>Bilder anzeigen</button>
+                      </div>
+                    )}
+                    {current.images && current.imagesHtml === undefined && <div className="img-bar"><span>🖼️ Bilder werden geladen …</span></div>}
                     {current.full.html ? (
-                      <iframe className="msg-html" sandbox="" title="Nachricht" srcDoc={current.full.html} />
+                      <iframe className="msg-html" sandbox="" title="Nachricht"
+                        srcDoc={mailDoc(current.images && current.imagesHtml ? current.imagesHtml : current.full.html, !!current.images)} />
                     ) : (
                       <pre className="msg-text">{current.full.text}</pre>
                     )}
@@ -321,7 +512,11 @@ export default function App() {
           {page === "settings" && (
             <SettingsPage settings={settings} setSettings={setSettings} accounts={accounts}
               onEditAccount={(a) => setAccountDlg({ initial: a })} onRemoveAccount={removeAccount}
-              onRestored={() => { setAccountsState(store.accounts()); setSettingsState(store.settings()); setFolders({}); setToast("Sicherung wiederhergestellt."); }}
+              onRestored={() => {
+                setAccountsState(store.accounts()); setSettingsState(store.settings()); setToast("Sicherung wiederhergestellt.");
+                api.purgeUnknownAccounts(store.accounts().map((a) => a.id)).catch(() => undefined).finally(syncAll);
+              }}
+              onCacheCleared={() => { setFolders({}); setMessages([]); setCurrent(null); syncAll(); }}
               toast={setToast} />
           )}
           {page === "help" && <HelpPage />}
@@ -335,8 +530,8 @@ export default function App() {
           onSave={(a) => {
             const exists = accounts.some((x) => x.id === a.id);
             setAccounts(exists ? accounts.map((x) => (x.id === a.id ? a : x)) : [...accounts, a]);
-            setFolders((f) => { const n = { ...f }; delete n[a.id]; return n; });
             setAccountDlg(null);
+            api.syncAccount(a).catch(() => undefined);
             setToast(exists ? "Konto gespeichert." : "Konto hinzugefügt.");
           }} />
       )}

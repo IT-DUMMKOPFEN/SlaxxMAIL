@@ -7,7 +7,7 @@ export const DEFAULT_SETTINGS: Settings = {
   viewMode: "unified",
   spellLanguages: ["de", "en"],
   signature: "",
-  messageLimit: 50,
+  showImages: false,
 };
 
 function load<T>(key: string, fallback: T): T {

@@ -20,12 +20,31 @@ export interface MessageSummary {
   uid: number;
   subject: string;
   from: string;
+  fromAddress: string;
   to: string;
   date: number;
   seen: boolean;
+  hasAttachments: boolean;
+}
+
+export interface MessagePage {
+  messages: MessageSummary[];
+  /** Gesamtzahl bei Ordnerlisten, null bei Suchen */
+  total: number | null;
+  hasMore: boolean;
+}
+
+export interface FolderInfo {
+  name: string;
+  /** SPECIAL-USE-Attribut, z. B. \Trash, \Sent, \All */
+  special: string;
+  total: number;
+  unread: number;
 }
 
 export interface FullMessage {
+  accountId: string;
+  folder: string;
   uid: number;
   subject: string;
   from: string;
@@ -37,6 +56,25 @@ export interface FullMessage {
   text: string;
   html: string | null;
   attachments: string[];
+  /** Enthält das HTML Bilder? (werden standardmäßig blockiert) */
+  hasImages: boolean;
+}
+
+export interface SyncProgress {
+  accountId: string;
+  phase: "folders" | "headers" | "bodies" | "done" | "error";
+  folder: string;
+  done: number;
+  total: number;
+  message: string | null;
+}
+
+export interface DbStats {
+  messages: number;
+  withText: number;
+  pending: number;
+  bytes: number;
+  path: string;
 }
 
 export interface ExtraDictionary {
@@ -51,7 +89,8 @@ export interface Settings {
   viewMode: "unified" | "separate";
   spellLanguages: string[];
   signature: string;
-  messageLimit: number;
+  /** Bilder in Mails automatisch anzeigen (Standard: aus) */
+  showImages: boolean;
 }
 
 export interface ComposeDraft {

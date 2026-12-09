@@ -5,13 +5,17 @@
 Schlanker, quelloffener E-Mail-Client der **Slaxx-Familie** für **macOS (Apple Silicon)**, **Windows 11** und **Linux** –
 gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 
-> Status: **0.1.0 – frühe Version.** Frontend- und Rust-Build sind geprüft; mit echten Mailservern ist die App noch wenig getestet.
+> Status: **0.2.0 – frühe Version.** Abgleich, Datenbank und Suche sind mit automatischen Tests gegen einen echten IMAP-Server (Dovecot) geprüft; mit den großen Anbietern ist die App noch wenig getestet.
 
 ## Funktionen
 - **Mehrere Konten** mit Anbieter-Voreinstellungen: Gmail, Outlook/Microsoft 365, Yahoo, iCloud, GMX, WEB.DE, T-Online, Fastmail, Proton Mail (Bridge), eigener Server
 - Anbieter-Erkennung anhand der E-Mail-Adresse, Verbindungstest vor dem Speichern
 - **Ansicht umschaltbar:** gemeinsamer Posteingang aller Konten oder getrennte Ordnerbäume pro Konto
-- Mails lesen (Text und HTML in einem abgeschotteten Bereich), **Antworten, Allen antworten, Weiterleiten, Neu verfassen**, CC/BCC, Signatur
+- **Alle Mails aller Ordner** werden abgeglichen und lokal gespeichert, in einer **verschlüsselten Datenbank** (SQLCipher, AES-256; Schlüssel im System-Schlüsselbund). Bilder und Anhänge werden nicht gespeichert.
+- Endlos scrollen bis zur ersten Mail, automatischer Abgleich alle 5 Minuten (neu, gelöscht, gelesen)
+- **Volltextsuche** in Absender, Empfängern, Betreff und Text, pro Ordner, pro Postfach oder über alle Postfächer, mit Filtern wie `von:`, `an:`, `betreff:`, `hat:anhang`, `ist:ungelesen`, `seit:`, `bis:`
+- **Bilder blockiert** (auch Zählpixel und eingebettete Bilder), freigeben pro Mail oder generell in den Einstellungen
+- Mails lesen (Text und HTML in einem abgeschotteten Bereich), **Antworten, Allen antworten, Weiterleiten, Neu verfassen**, CC/BCC, Signatur, als ungelesen markieren
 - **Tag-/Nachtmodus** in Slaxx-Blau
 - **Rechtschreibprüfung** im Composer: Deutsch und Englisch mitgeliefert (Hunspell über `nspell`), weitere Sprachen per URL oder Datei nachladbar
 - **Sicherung & Wiederherstellung** (`.slaxxbackup`): Konten, Einstellungen, Wörterbücher; Passwörter optional mit Passphrase verschlüsselt (AES-256-GCM, PBKDF2)
@@ -47,16 +51,24 @@ npm run tauri build  # Installer für das aktuelle System → src-tauri/target/r
 
 Icons neu erzeugen: `npx tauri icon assets/icon.png`
 
+Die Datenbank-Verschlüsselung baut OpenSSL mit. Dafür werden **Perl** und unter Windows zusätzlich **NASM** benötigt
+(unter Windows Strawberry Perl, siehe Workflow).
+
+Tests (Datenbank, Suche, Verschlüsselung): `cd src-tauri && cargo test --lib`
+Mit echtem IMAP-Server (Postfach wird geleert!): `SLAXX_TEST_IMAP=host:ssl-port:starttls-port:benutzer:passwort cargo test --lib`
+
 ## Aufbau
 ```
 src/                 React-Oberfläche (App.tsx, components.tsx, pages/, spell.ts, backup.ts, providers.ts)
-src-tauri/src/       Rust-Backend: mail.rs (IMAP via imap, SMTP via lettre, Parsing via mail-parser, keyring)
+src-tauri/src/       Rust-Backend: mail.rs (IMAP via imap, SMTP via lettre, Parsing via mail-parser, keyring),
+                     db.rs (verschlüsselte SQLite-Datenbank via rusqlite/SQLCipher, FTS5-Volltextindex, Suche),
+                     sync.rs (Abgleich aller Ordner: UIDVALIDITY, neue/gelöschte Mails, Flags, Texte im Hintergrund)
 .github/workflows/   CI: Build & Release für alle Plattformen
 ```
 
 ## Geplant
 - Anmeldung per **OAuth2** (Google, Microsoft) statt App-Passwort
-- Lokaler Cache und Offline-Modus, IMAP IDLE (Push), Volltextsuche
+- IMAP IDLE (Push), Verschieben in Ordner, Markieren mit Stern
 - Anhänge speichern/versenden, HTML-Composer, Entwürfe, Verschieben/Löschen
 - OpenPGP/S-MIME, Code-Signierung der Installer
 

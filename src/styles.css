@@ -181,3 +181,18 @@ details summary { cursor: pointer; color: var(--accent); }
 .pw-field input { flex: 1; }
 .btn.danger-solid { background: var(--danger); color: #fff; border: 0; }
 .btn.danger-solid:hover { filter: brightness(1.08); }
+
+/* Suche, Abgleich, Bilder (0.2.0) */
+.list-head { flex-direction: column; }
+.search-row { display: flex; gap: 6px; align-items: center; }
+.search-row .search { flex: 1; min-width: 0; }
+.scope { display: flex; gap: 4px; flex-wrap: wrap; }
+.scope button { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.scope button.on { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+.sync-line { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-foot { display: flex; justify-content: center; padding: 12px; }
+.badge { background: var(--accent2); color: #fff; border-radius: 999px; font-size: 11px; padding: 0 7px; line-height: 18px; flex: none; }
+.folder .grow { overflow: hidden; text-overflow: ellipsis; }
+.img-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel2); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
+.help-table { border-collapse: collapse; margin: 8px 0; }
+.help-table td { padding: 4px 14px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); }

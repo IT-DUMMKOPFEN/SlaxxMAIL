@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { api, inTauri } from "../api";
 import { createBackup, decryptSecrets, parseBackup, restoreBackup } from "../backup";
 import { useDialogs } from "../dialogs";
 import { BUILTIN_LANGS, forgetSpeller } from "../spell";
 import { store } from "../store";
-import type { Account, ExtraDictionary, Settings } from "../types";
+import type { Account, DbStats, ExtraDictionary, Settings } from "../types";
 
 interface Props {
   settings: Settings;
@@ -14,6 +14,7 @@ interface Props {
   onEditAccount: (a: Account) => void;
   onRemoveAccount: (a: Account) => void;
   onRestored: () => void;
+  onCacheCleared: () => void;
   toast: (t: string) => void;
 }
 
@@ -24,6 +25,28 @@ export default function SettingsPage(p: Props) {
   const [withPw, setWithPw] = useState(false);
   const dialogs = useDialogs();
   const [msg, setMsg] = useState<string | null>(null);
+  const [stats, setStats] = useState<DbStats | null>(null);
+  const loadStats = () => { if (inTauri()) api.dbStats().then(setStats).catch(() => setStats(null)); };
+  useEffect(loadStats, []);
+
+  async function clearCache() {
+    const ok = await dialogs.confirm({
+      title: "Lokalen Speicher leeren?",
+      message: <><p>Alle lokal gespeicherten Nachrichten werden gelöscht und danach neu vom Server abgeglichen.</p>
+        <p className="muted">Die E-Mails auf den Servern bleiben unverändert. Der erneute Abgleich kann je nach Postfachgröße dauern.</p></>,
+      confirmLabel: "Leeren & neu abgleichen",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.dbClear();
+      loadStats();
+      p.onCacheCleared();
+      p.toast("Lokaler Speicher geleert – Abgleich läuft.");
+    } catch (e) {
+      setMsg("Leeren fehlgeschlagen: " + e);
+    }
+  }
 
   const allLangs: [string, string][] = [...Object.entries(BUILTIN_LANGS), ...dicts.map((d) => [d.code, d.label] as [string, string])];
   const toggleLang = (code: string) =>
@@ -184,12 +207,34 @@ export default function SettingsPage(p: Props) {
             <option value="separate">Getrennte Ordnerbäume pro Konto</option>
           </select>
         </label>
-        <label>Anzahl geladener Nachrichten pro Ordner
-          <input type="number" min={10} max={500} value={s.messageLimit} onChange={(e) => p.setSettings({ ...s, messageLimit: Math.max(10, +e.target.value) })} />
+        <label className="check">
+          <input type="checkbox" checked={s.showImages} onChange={(e) => p.setSettings({ ...s, showImages: e.target.checked })} />
+          Bilder in E-Mails automatisch anzeigen
         </label>
+        <p className="muted small">Standardmäßig aus: Bilder werden blockiert – auch unsichtbare Zählpixel, mit denen Absender sehen, ob und wann du eine Mail
+          geöffnet hast. Einzelne Mails kannst du jederzeit mit „Bilder anzeigen“ freigeben. Bilder werden nie gespeichert.</p>
         <label>Signatur
           <textarea rows={3} value={s.signature} onChange={(e) => p.setSettings({ ...s, signature: e.target.value })} />
         </label>
+      </div>
+
+      <h2>Lokaler Speicher</h2>
+      <div className="card">
+        <p>Alle Mails deiner Konten werden in einer <b>verschlüsselten Datenbank</b> (SQLCipher, AES-256) auf diesem Computer gespeichert.
+          Den Schlüssel kennt nur SlaxxMAIL – er liegt im Schlüsselbund deines Systems. Gespeichert werden Kopfzeilen, Text und HTML,
+          aber keine Bilder und keine Anhänge.</p>
+        {stats ? (
+          <ul className="muted">
+            <li>{stats.messages.toLocaleString("de-DE")} Nachrichten, davon {stats.withText.toLocaleString("de-DE")} mit gespeichertem Text
+              {stats.pending > 0 ? ` (${stats.pending.toLocaleString("de-DE")} werden noch geladen)` : ""}</li>
+            <li>Größe: {(stats.bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB</li>
+            <li className="small">Datei: <code>{stats.path}</code></li>
+          </ul>
+        ) : <p className="muted">{inTauri() ? "Keine Angaben verfügbar." : "Nur in der Desktop-App verfügbar."}</p>}
+        <div className="actions">
+          <button className="btn" onClick={loadStats}>Aktualisieren</button>
+          <button className="btn danger" onClick={clearCache}>Leeren &amp; neu abgleichen …</button>
+        </div>
       </div>
 
       <h2>Rechtschreibprüfung</h2>
@@ -221,7 +266,7 @@ export default function SettingsPage(p: Props) {
       <h2>Sicherung &amp; Wiederherstellung</h2>
       <div className="card">
         <p>Sichert Konten-Einstellungen, App-Einstellungen und nachgeladene Wörterbücher in eine <code>.slaxxbackup</code>-Datei.
-          E-Mails selbst bleiben auf dem Server und werden nicht gesichert.</p>
+          E-Mails selbst bleiben auf dem Server und werden nicht gesichert – nach einer Wiederherstellung werden sie automatisch neu abgeglichen.</p>
         <label className="check"><input type="checkbox" checked={withPw} onChange={(e) => setWithPw(e.target.checked)} /> Passwörter mitsichern (AES-256-verschlüsselt)</label>
         {withPw && <p className="muted small">Die Passphrase (mind. 8 Zeichen) wird beim Erstellen abgefragt.</p>}
         <div className="actions">
