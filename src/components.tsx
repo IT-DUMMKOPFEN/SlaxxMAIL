@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { PROVIDERS, guessProvider } from "./providers";
-import { checkText, type SpellIssue } from "./spell";
+import { WORD_RE, addUserWord, findMisspelled, suggest } from "./spell";
 import { store, uid } from "./store";
 import type { Account, ComposeDraft, Security } from "./types";
 
@@ -126,22 +126,8 @@ export function Composer(props: {
   onSent: () => void;
 }) {
   const [d, setD] = useState(props.draft);
-  const [issues, setIssues] = useState<SpellIssue[] | null>(null);
   const [status, setStatus] = useState<{ kind: "ok" | "err" | "busy"; text: string } | null>(null);
   const set = <K extends keyof ComposeDraft>(k: K, v: ComposeDraft[K]) => setD((x) => ({ ...x, [k]: v }));
-
-  // Rechtschreibprüfung automatisch (verzögert) beim Tippen
-  useEffect(() => {
-    const t = setTimeout(() => {
-      checkText(d.subject + "\n" + d.body, props.spellLanguages, store.dicts()).then(setIssues).catch(() => setIssues(null));
-    }, 700);
-    return () => clearTimeout(t);
-  }, [d.body, d.subject, props.spellLanguages]);
-
-  function replace(word: string, by: string) {
-    const re = new RegExp(`(?<![\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "gu");
-    setD((x) => ({ ...x, body: x.body.replace(re, by), subject: x.subject.replace(re, by) }));
-  }
 
   const split = (s: string) => s.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
 
@@ -171,22 +157,13 @@ export function Composer(props: {
           <label>Kopie (CC)<input value={d.cc} onChange={(e) => set("cc", e.target.value)} /></label>
           <label>Blindkopie (BCC)<input value={d.bcc} onChange={(e) => set("bcc", e.target.value)} /></label>
         </div>
-        <label>Betreff<input value={d.subject} onChange={(e) => set("subject", e.target.value)} spellCheck /></label>
-        <textarea value={d.body} onChange={(e) => set("body", e.target.value)} spellCheck lang="de" placeholder="Deine Nachricht …" />
-        <div className="spell">
-          <strong>Rechtschreibung ({props.spellLanguages.join(", ").toUpperCase() || "aus"}):</strong>{" "}
-          {issues === null ? "wird geladen …" : issues.length === 0 ? "✓ keine Fehler gefunden" : (
-            <span className="issues">
-              {issues.map((i) => (
-                <span key={i.word} className="issue">
-                  <u>{i.word}</u>
-                  {i.suggestions.length ? " → " : " (keine Vorschläge)"}
-                  {i.suggestions.map((s) => <button key={s} className="chip" onClick={() => replace(i.word, s)}>{s}</button>)}
-                </span>
-              ))}
-            </span>
-          )}
-        </div>
+        <label>Betreff<input value={d.subject} onChange={(e) => set("subject", e.target.value)} spellCheck lang={props.spellLanguages[0] ?? "de"} /></label>
+        <SpellTextarea value={d.body} onChange={(v) => set("body", v)} langs={props.spellLanguages} placeholder="Deine Nachricht …" />
+        <p className="muted small spell-hint">
+          {props.spellLanguages.length
+            ? <>Rechtschreibung ({props.spellLanguages.join(", ").toUpperCase()}): Unbekannte Wörter werden rot unterkringelt – Rechtsklick darauf zeigt Vorschläge.</>
+            : <>Rechtschreibprüfung ist aus (Einstellungen → Rechtschreibprüfung).</>}
+        </p>
         {status && <p className={"status " + status.kind}>{status.text}</p>}
         <div className="actions">
           <button className="btn ghost" onClick={props.onClose}>Verwerfen</button>
@@ -194,5 +171,141 @@ export function Composer(props: {
         </div>
       </div>
     </Modal>
+  );
+}
+
+// ---------------- Textfeld mit Rechtschreibprüfung ----------------
+/**
+ * Textfeld, in dem unbekannte Wörter direkt rot unterkringelt werden. Die Prüfung läuft im
+ * Hintergrund-Thread und nur für neue Wörter – das Tippen hakt dadurch nie. Vorschläge werden
+ * erst gesucht, wenn man ein markiertes Wort mit der rechten Maustaste anklickt.
+ */
+export function SpellTextarea(props: { value: string; onChange: (v: string) => void; langs: string[]; placeholder?: string }) {
+  const { value, onChange, langs } = props;
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const back = useRef<HTMLDivElement>(null);
+  const [bad, setBad] = useState<Set<string>>(new Set());
+  const [caret, setCaret] = useState(-1);
+  const [recheck, setRecheck] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number; word: string; start: number; end: number; sugg: string[] | null } | null>(null);
+  const langKey = langs.join(",");
+
+  // Kurz nach dem Tippen prüfen (nur neue Wörter gehen an den Hintergrund-Thread)
+  useEffect(() => {
+    if (!langKey) { setBad(new Set()); return; }
+    let alive = true;
+    const t = setTimeout(() => {
+      findMisspelled(value, langKey.split(","), store.dicts()).then((b) => { if (alive) setBad(b); }).catch(() => undefined);
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [value, langKey, recheck]);
+
+  // Hintergrund mit den Markierungen – das Wort, das gerade getippt wird, bleibt unmarkiert
+  const marked = useMemo(() => {
+    const out: React.ReactNode[] = [];
+    let last = 0;
+    if (bad.size) {
+      for (const m of value.matchAll(WORD_RE)) {
+        const w = m[0];
+        const start = m.index ?? 0;
+        const end = start + w.length;
+        if (!bad.has(w) || end === caret) continue;
+        out.push(value.slice(last, start));
+        out.push(<mark key={start} data-start={start}>{w}</mark>);
+        last = end;
+      }
+    }
+    out.push(value.slice(last) + "\n");
+    return out;
+  }, [value, bad, caret]);
+
+  const syncScroll = () => { if (back.current && ta.current) back.current.scrollTop = ta.current.scrollTop; };
+  useEffect(syncScroll, [marked]);
+
+  function onContextMenu(e: React.MouseEvent<HTMLTextAreaElement>) {
+    // Markiertes Wort unter dem Mauszeiger finden (liegt im Hintergrund unter dem Textfeld)
+    let start = -1;
+    const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.tagName === "MARK" && back.current?.contains(el));
+    if (hit) start = Number((hit as HTMLElement).dataset.start);
+    else {
+      const pos = e.currentTarget.selectionStart;
+      for (const m of value.matchAll(WORD_RE)) {
+        const s = m.index ?? 0;
+        if (pos >= s && pos <= s + m[0].length && bad.has(m[0])) { start = s; break; }
+      }
+    }
+    if (start < 0) return; // normales Kontextmenü (Kopieren, Einfügen …)
+    const word = (value.slice(start).match(WORD_RE) ?? [""])[0];
+    if (!word || !bad.has(word)) return;
+    e.preventDefault();
+    const end = start + word.length;
+    setMenu({ x: e.clientX, y: e.clientY, word, start, end, sugg: null });
+    suggest(word, langs, store.dicts())
+      .then((sugg) => setMenu((m) => (m && m.start === start && m.word === word ? { ...m, sugg } : m)))
+      .catch(() => setMenu((m) => (m ? { ...m, sugg: [] } : m)));
+  }
+
+  function replaceWord(by: string) {
+    if (!menu) return;
+    if (value.slice(menu.start, menu.end) === menu.word) {
+      onChange(value.slice(0, menu.start) + by + value.slice(menu.end));
+      const pos = menu.start + by.length;
+      requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); });
+    }
+    setMenu(null);
+  }
+
+  function learn() {
+    if (!menu) return;
+    const w = menu.word;
+    addUserWord(w);
+    setBad((b) => { const n = new Set(b); n.delete(w); return n; });
+    setRecheck((x) => x + 1);
+    setMenu(null);
+    ta.current?.focus();
+  }
+
+  // Menü schließen bei Klick daneben, Esc oder Fenstergröße
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+
+  const updateCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionEnd : -1);
+
+  return (
+    <div className="spell-wrap">
+      <div className="spell-back" ref={back} aria-hidden>{marked}</div>
+      <textarea
+        ref={ta}
+        value={value}
+        placeholder={props.placeholder}
+        spellCheck={false}
+        onChange={(e) => { onChange(e.target.value); updateCaret(e.target); }}
+        onSelect={(e) => updateCaret(e.currentTarget)}
+        onBlur={() => setCaret(-1)}
+        onScroll={syncScroll}
+        onContextMenu={onContextMenu}
+      />
+      {menu && (
+        <div className="spell-menu" style={{ left: Math.min(menu.x, window.innerWidth - 240), top: Math.min(menu.y, window.innerHeight - 260) }}
+          onMouseDown={(e) => e.stopPropagation()}>
+          {menu.sugg === null ? <div className="muted small">Vorschläge werden gesucht …</div>
+            : menu.sugg.length === 0 ? <div className="muted small">Keine Vorschläge</div>
+            : menu.sugg.map((s) => <button key={s} onClick={() => replaceWord(s)}><b>{s}</b></button>)}
+          <hr />
+          <button onClick={learn}>„{menu.word}“ ins Wörterbuch</button>
+        </div>
+      )}
+    </div>
   );
 }

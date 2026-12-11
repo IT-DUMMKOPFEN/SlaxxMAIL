@@ -25,7 +25,7 @@ export default function InfoPage() {
         <li><b>Mailspring</b> (Foundry 376, LLC, GPL-3.0) – Vorbild für Bedienkonzept und Aufbau (3-Spalten-Layout, Composer, mehrere Konten).</li>
         <li><b>Tauri</b>, <b>React</b>, <b>Vite</b> – Anwendungsgerüst und Oberfläche.</li>
         <li>Rust-Bibliotheken <b>imap</b>, <b>lettre</b>, <b>mail-parser</b>, <b>keyring</b>, <b>native-tls</b>.</li>
-        <li><b>nspell</b> und die Hunspell-Wörterbücher <b>dictionary-de</b> / <b>dictionary-en</b> (wooorm/dictionaries) für die Rechtschreibprüfung.</li>
+        <li><b>spellbook</b> (Hunspell in Rust, MPL-2.0) und die Hunspell-Wörterbücher <b>dictionary-de</b> / <b>dictionary-en</b> (wooorm/dictionaries) für die Rechtschreibprüfung.</li>
       </ul>
     </div>
   );

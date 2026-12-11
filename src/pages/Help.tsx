@@ -84,8 +84,15 @@ export default function HelpPage() {
       </ul>
 
       <h2>Rechtschreibprüfung</h2>
-      <p>Deutsch und Englisch sind mitgeliefert. Unter dem Textfeld werden unbekannte Wörter mit Vorschlägen angezeigt – ein Klick auf
-        einen Vorschlag ersetzt das Wort. Weitere Sprachen lädst du unter <b>Einstellungen → Rechtschreibprüfung</b> per URL oder Datei nach.</p>
+      <p>Deutsch und Englisch sind mitgeliefert. Unbekannte Wörter werden beim Schreiben direkt im Text <b>rot unterkringelt</b>.
+        Das Wort, das du gerade tippst, wird erst markiert, wenn du damit fertig bist. Die Prüfung läuft im Hintergrund,
+        das Tippen bleibt dadurch immer flüssig.</p>
+      <ul>
+        <li><b>Rechtsklick</b> auf ein markiertes Wort zeigt Vorschläge, ein Klick ersetzt das Wort.</li>
+        <li><b>„… ins Wörterbuch“</b> nimmt ein Wort (z. B. einen Namen) in dein eigenes Wörterbuch auf. Es wird dann nie mehr markiert.</li>
+        <li>Zusammengesetzte Wörter wie „Rechnungsadresse“ werden erkannt.</li>
+        <li>Weitere Sprachen lädst du unter <b>Einstellungen → Rechtschreibprüfung</b> per URL oder Datei nach.</li>
+      </ul>
 
       <h2>Sicherung &amp; Wiederherstellung</h2>
       <p>Unter <b>Einstellungen → Sicherung &amp; Wiederherstellung</b> exportierst du Konten, Einstellungen und Wörterbücher in eine

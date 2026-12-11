@@ -17,7 +17,7 @@ gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 - **Bilder blockiert** (auch Zählpixel und eingebettete Bilder), freigeben pro Mail oder generell in den Einstellungen
 - Mails lesen (Text und HTML in einem abgeschotteten Bereich), **Antworten, Allen antworten, Weiterleiten, Neu verfassen**, CC/BCC, Signatur, als ungelesen markieren
 - **Tag-/Nachtmodus** in Slaxx-Blau
-- **Rechtschreibprüfung** im Composer: Deutsch und Englisch mitgeliefert (Hunspell über `nspell`), weitere Sprachen per URL oder Datei nachladbar
+- **Rechtschreibprüfung** im Composer: Deutsch und Englisch mitgeliefert (vollständiges Hunspell über `spellbook` im Rust-Backend), Fehler werden direkt im Text unterkringelt, Vorschläge per Rechtsklick, eigenes Wörterbuch; weitere Sprachen per URL oder Datei nachladbar
 - **Sicherung & Wiederherstellung** (`.slaxxbackup`): Konten, Einstellungen, Wörterbücher; Passwörter optional mit Passphrase verschlüsselt (AES-256-GCM, PBKDF2)
 - Passwörter im Schlüsselbund des Systems (macOS-Schlüsselbund, Windows-Anmeldeinformationsverwaltung, Linux Secret Service)
 - Seiten: **Hilfe**, **Info** (Version, Lizenz, Credits) und ein ausführlicher Artikel zur **Geschichte der E-Mail**
@@ -44,7 +44,7 @@ Voraussetzungen: [Node.js 22](https://nodejs.org), [Rust](https://rustup.rs) und
 ```bash
 git clone https://github.com/IT-DUMMKOPFEN/SlaxxMAIL.git
 cd SlaxxMAIL
-npm install          # lädt auch die Wörterbücher nach public/dicts
+npm install          # lädt auch die Wörterbücher nach src-tauri/dicts (werden ins Programm eingebaut)
 npm run tauri dev    # Entwicklungsmodus
 npm run tauri build  # Installer für das aktuelle System → src-tauri/target/release/bundle/
 ```

@@ -1,6 +1,7 @@
-// Kopiert die mitgelieferten Hunspell-Wörterbücher (DE/EN) nach public/dicts
+// Kopiert die mitgelieferten Hunspell-Wörterbücher (DE/EN) nach src-tauri/dicts –
+// sie werden fest in das Rust-Programm eingebaut (Rechtschreibprüfung mit spellbook).
 import { mkdirSync, copyFileSync, existsSync } from "node:fs";
-const out = "public/dicts";
+const out = "src-tauri/dicts";
 mkdirSync(out, { recursive: true });
 for (const [pkg, code] of [["dictionary-de", "de"], ["dictionary-en", "en"]]) {
   for (const ext of ["aff", "dic"]) {

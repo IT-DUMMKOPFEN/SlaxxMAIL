@@ -1,10 +1,12 @@
 mod db;
 mod mail;
+mod spell;
 mod sync;
 
 use db::{DbState, DbStats, FolderInfo, MessagePage};
 use mail::{err, Account, DeleteResult, FullMessage, Outgoing};
 use rusqlite::Connection;
+use spell::SpellState;
 use sync::SyncState;
 use tauri::{AppHandle, Manager};
 
@@ -160,6 +162,31 @@ async fn send_mail(account: Account, mail: Outgoing) -> Result<(), String> {
     blocking(move || mail::send_mail(&account, &mail)).await
 }
 
+// ---------- Rechtschreibprüfung ----------
+/// Liefert die unbekannten Wörter (läuft im Hintergrund, blockiert die Oberfläche nicht).
+#[tauri::command]
+async fn spell_check(app: AppHandle, langs: Vec<String>, words: Vec<String>) -> Result<Vec<String>, String> {
+    blocking(move || Ok(app.state::<SpellState>().misspelled(&langs, &words))).await
+}
+/// Vorschläge für ein einzelnes Wort – nur auf Anfrage.
+#[tauri::command]
+async fn spell_suggest(app: AppHandle, langs: Vec<String>, word: String) -> Result<Vec<String>, String> {
+    blocking(move || Ok(app.state::<SpellState>().suggest(&langs, &word))).await
+}
+/// Zusätzliches Wörterbuch laden (DE/EN sind eingebaut).
+#[tauri::command]
+async fn spell_load(app: AppHandle, code: String, aff: String, dic: String) -> Result<(), String> {
+    blocking(move || app.state::<SpellState>().load(&code, &aff, &dic)).await
+}
+#[tauri::command]
+fn spell_loaded(app: AppHandle, code: String) -> bool {
+    app.state::<SpellState>().is_loaded(&code)
+}
+#[tauri::command]
+fn spell_forget(app: AppHandle, code: String) {
+    app.state::<SpellState>().forget(&code)
+}
+
 // ---------- Dateien ----------
 /// Textdatei schreiben (Backup-Export) – Pfad kommt aus dem Speichern-Dialog.
 #[tauri::command]
@@ -180,6 +207,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             app.manage(db::open_default(&dir));
             app.manage(SyncState::default());
+            app.manage(SpellState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -204,6 +232,11 @@ pub fn run() {
             trash_folder,
             delete_message,
             send_mail,
+            spell_check,
+            spell_suggest,
+            spell_load,
+            spell_loaded,
+            spell_forget,
             write_text_file,
             read_text_file
         ])
