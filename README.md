@@ -2,10 +2,10 @@
 
 # SlaxxMAIL
 
-Schlanker, quelloffener E-Mail-Client der **Slaxx-Familie** für **macOS (Apple Silicon)**, **Windows 11** und **Linux** –
+Schlanker, quelloffener E-Mail-Client der **Slaxx-Familie** für **macOS (Apple Silicon und Intel)**, **Windows 11** und **Linux** –
 gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 
-> Status: **0.2.0 – frühe Version.** Abgleich, Datenbank und Suche sind mit automatischen Tests gegen einen echten IMAP-Server (Dovecot) geprüft; mit den großen Anbietern ist die App noch wenig getestet.
+> Status: **1.0.0.** Abgleich, Datenbank, Suche und Rechtschreibprüfung sind mit automatischen Tests geprüft, der Abgleich gegen einen echten IMAP-Server (Dovecot).
 
 ## Funktionen
 - **Mehrere Konten** mit Anbieter-Voreinstellungen: Gmail, Outlook/Microsoft 365, Yahoo, iCloud, GMX, WEB.DE, T-Online, Fastmail, Proton Mail (Bridge), eigener Server
@@ -14,6 +14,8 @@ gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 - **Alle Mails aller Ordner** werden abgeglichen und lokal gespeichert, in einer **verschlüsselten Datenbank** (SQLCipher, AES-256; Schlüssel im System-Schlüsselbund). Bilder und Anhänge werden nicht gespeichert.
 - Endlos scrollen bis zur ersten Mail, automatischer Abgleich alle 5 Minuten (neu, gelöscht, gelesen)
 - **Volltextsuche** in Absender, Empfängern, Betreff und Text, pro Ordner, pro Postfach oder über alle Postfächer, mit Filtern wie `von:`, `an:`, `betreff:`, `hat:anhang`, `ist:ungelesen`, `seit:`, `bis:`
+- **Tastatur**: mit ↑/↓ durch die Mails blättern, mit Entf löschen; übersprungene Mails bleiben ungelesen
+- **Sichere Links**: Klick zeigt das echte Ziel und fragt vor dem Öffnen im Browser, mit Phishing-Warnung bei abweichendem Linktext; mailto: öffnet ein neues Mail-Fenster
 - **Bilder blockiert** (auch Zählpixel und eingebettete Bilder), freigeben pro Mail oder generell in den Einstellungen
 - Mails lesen (Text und HTML in einem abgeschotteten Bereich), **Antworten, Allen antworten, Weiterleiten, Neu verfassen**, CC/BCC, Signatur, als ungelesen markieren
 - **Tag-/Nachtmodus** in Slaxx-Blau
@@ -27,13 +29,13 @@ Fertige Installer und ausführbare Apps stehen unter **[Releases](https://github
 
 | System | Datei |
 |---|---|
-| macOS (Apple Silicon) | `.dmg` (enthält `SlaxxMAIL.app`) |
+| macOS (Apple Silicon und Intel) | `.dmg` (enthält `SlaxxMAIL.app`) |
 | Windows 11 | `.msi` oder `…-setup.exe` |
 | Linux | `.AppImage` (ohne Installation) oder `.deb` |
 
 > Die Builds sind (noch) nicht signiert: macOS → Rechtsklick auf die App → „Öffnen“; Windows SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“.
 
-Ein neues Release entsteht automatisch, sobald ein Tag `v*` gepusht wird (z. B. `git tag v0.1.0 && git push origin v0.1.0`).
+Ein neues Release entsteht automatisch, sobald ein Tag `v*` gepusht wird (z. B. `git tag v1.0.0 && git push origin v1.0.0`).
 GitHub Actions baut dann alle Plattformen und legt einen **Release-Entwurf** an, den du nur noch veröffentlichen musst.
 Jeder Push auf `main` erzeugt zusätzlich Test-Builds als *Artifacts* im jeweiligen Actions-Lauf.
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri, onSyncChanged, onSyncProgress } from "./api";
 import { AccountDialog, Composer } from "./components";
 import { anyModalOpen, useDialogs } from "./dialogs";
+import { LinkDialog, Linkified, analyzeLink, parseMailto, type LinkInfo } from "./links";
 import { store, trashCache } from "./store";
 import type { Account, ComposeDraft, FolderInfo, FullMessage, MessageSummary, Settings, SyncProgress } from "./types";
 import SettingsPage from "./pages/Settings";
@@ -42,8 +43,13 @@ const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 /** HTML-Mails: Content-Security-Policy blockiert Bilder (und alles Nachladen) – außer auf Wunsch. */
 const CSP_BLOCK = "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; media-src 'none'; font-src 'none'";
 const CSP_ALLOW = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:; media-src 'none'; font-src data:";
+/** Automatische Weiterleitungen (<meta http-equiv="refresh">) entfernen – Mails dürfen nirgendwohin navigieren. */
+const stripRefresh = (html: string) => html.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, "");
 const mailDoc = (html: string, images: boolean) =>
-  `<meta http-equiv="Content-Security-Policy" content="${images ? CSP_ALLOW : CSP_BLOCK}"><meta charset="utf-8">${html}`;
+  `<meta http-equiv="Content-Security-Policy" content="${images ? CSP_ALLOW : CSP_BLOCK}"><meta charset="utf-8">` +
+  `<style>a{cursor:pointer}</style>${stripRefresh(html)}`;
+/** Wie lange eine Mail offen sein muss, bis sie als gelesen gilt (Überspringen mit ↑/↓ lässt sie ungelesen). */
+const MARK_READ_MS = 700;
 
 type Scope = "folder" | "account" | "all";
 const msgKey = (m: { accountId: string; folder: string; uid: number }) => `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
@@ -79,6 +85,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("folder");
   const [sync, setSync] = useState<Record<string, SyncProgress>>({});
+  const [link, setLink] = useState<LinkInfo | null>(null);
   const [accountDlg, setAccountDlg] = useState<{ initial?: Account } | null>(null);
   const [draft, setDraft] = useState<ComposeDraft | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -203,8 +210,12 @@ export default function App() {
       setCurrent({ sum: m, full, images: false });
       if (settings.showImages && full.hasImages) showImages(m, full);
       if (!m.seen) {
-        setMessages((list) => list.map((x) => (msgKey(x) === key ? { ...x, seen: true } : x)));
-        api.markSeen(acc, m.folder, m.uid, true).then(() => loadFolders(acc.id)).catch(() => undefined);
+        // Erst als gelesen markieren, wenn die Mail kurz offen bleibt – beim schnellen Durchblättern nicht
+        setTimeout(() => {
+          if (openKey.current !== key) return;
+          setMessages((list) => list.map((x) => (msgKey(x) === key ? { ...x, seen: true } : x)));
+          api.markSeen(acc, m.folder, m.uid, true).then(() => loadFolders(acc.id)).catch(() => undefined);
+        }, MARK_READ_MS);
       }
     } catch (e) {
       if (openKey.current === key) setError(String(e));
@@ -227,6 +238,57 @@ export default function App() {
         setError(`Eingebettete Bilder konnten nicht geladen werden: ${e}`);
       }
     }
+  }
+
+  // ---------- Links in Mails ----------
+  function onLink(href: string, text: string) {
+    const info = analyzeLink(href, text);
+    if (info.kind === "anchor") return;
+    if (info.kind === "mail") {
+      const mt = parseMailto(href);
+      const accountId = current?.sum.accountId ?? (sel.accountId !== "*" ? sel.accountId : accounts[0]?.id);
+      if (!accountId) return;
+      setDraft({ accountId, to: mt.to, cc: mt.cc, bcc: "", subject: mt.subject, body: (mt.body ? mt.body + "\n" : "") + sig() });
+      return;
+    }
+    if (info.kind === "blocked") {
+      setToast("Dieser Link kann aus Sicherheitsgründen nicht geöffnet werden.");
+      return;
+    }
+    setLink(info);
+  }
+  async function openLink() {
+    if (!link) return;
+    const url = link.url;
+    setLink(null);
+    try { await api.openUrl(url); } catch (e) { setError(String(e)); }
+  }
+  async function copyLink() {
+    if (!link) return;
+    try { await navigator.clipboard.writeText(link.url); setToast("Adresse kopiert."); } catch { setError("Kopieren nicht möglich."); }
+    setLink(null);
+  }
+
+  const onLinkRef = useRef(onLink);
+  onLinkRef.current = onLink;
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+
+  /** Mail-Ansicht vorbereiten: Klicks auf Links abfangen, Tasten (↑/↓/Entf) an die App weiterreichen. */
+  function wireFrame(f: HTMLIFrameElement) {
+    const doc = f.contentDocument;
+    if (!doc) return;
+    const handler = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      const a = t && typeof t.closest === "function" ? (t.closest("a[href], area[href]") as HTMLAnchorElement | null) : null;
+      if (!a) return;
+      const href = a.getAttribute("href") ?? "";
+      if (href.startsWith("#")) return; // Sprung innerhalb der Mail
+      e.preventDefault();
+      if (e.type === "click" || e.button === 1) onLinkRef.current(href, a.textContent ?? "");
+    };
+    doc.addEventListener("click", handler, true);
+    doc.addEventListener("auxclick", handler, true);
+    doc.addEventListener("keydown", (e) => keyRef.current(e));
   }
 
   async function markUnread() {
@@ -305,19 +367,34 @@ export default function App() {
     }
   }
 
-  // Tastenkürzel Entf / Backspace (Mac: ⌫ bzw. Fn+⌫) – nicht in Eingabefeldern oder offenen Dialogen
+  /** Vorherige/nächste Mail der Liste öffnen (↑/↓); am Ende der Liste wird nachgeladen. */
+  function moveSelection(delta: number) {
+    if (!messages.length) return;
+    const idx = current ? messages.findIndex((x) => msgKey(x) === msgKey(current.sum)) : -1;
+    const next = idx < 0 ? (delta > 0 ? 0 : messages.length - 1) : Math.min(messages.length - 1, Math.max(0, idx + delta));
+    if (next === idx) { if (delta > 0 && hasMore) loadList("more"); return; }
+    open(messages[next]);
+    requestAnimationFrame(() => document.querySelector(`.list .item[data-idx="${next}"]`)?.scrollIntoView({ block: "nearest" }));
+    if (delta > 0 && hasMore && next >= messages.length - 5) loadList("more");
+  }
+
+  // Tastenkürzel: ↑/↓ blättern, Entf / Backspace löscht (Mac: ⌫ bzw. Fn+⌫) – nicht in Eingabefeldern oder Dialogen
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-      if (page !== "mail" || draft || accountDlg || !current || anyModalOpen()) return;
+      const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+      if (!arrow && e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.repeat && !arrow)) return;
+      if (page !== "mail" || draft || accountDlg || link || anyModalOpen()) return;
+      if (!arrow && !current) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || t.closest("input, textarea, select, [contenteditable], .modal, .modal-backdrop"))) return;
       const a = document.activeElement as HTMLElement | null;
       if (a && (a.isContentEditable || a.matches("input, textarea, select"))) return;
       e.preventDefault();
-      deleteCurrent();
+      if (arrow) moveSelection(e.key === "ArrowDown" ? 1 : -1);
+      else deleteCurrent();
     }
+    keyRef.current = onKey;
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
@@ -437,12 +514,12 @@ export default function App() {
               <div className="empty"><p>{searching ? "Keine Treffer." : syncing ? "Nachrichten werden abgeglichen …" : "Keine Nachrichten."}</p></div>
             ) : (
               <>
-                {messages.map((m) => {
+                {messages.map((m, idx) => {
                   const a = accById(m.accountId);
                   const active = current !== null && msgKey(current.sum) === msgKey(m);
                   const showAcct = sel.accountId === "*" || (searching && scope === "all");
                   return (
-                    <button key={msgKey(m)} className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
+                    <button key={msgKey(m)} data-idx={idx} className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
                       <i className="bar" style={{ background: a?.color }} />
                       <div className="row1"><span className="from">{m.from || "(unbekannt)"}</span><span className="date">{m.hasAttachments ? "📎 " : ""}{fmtDate(m.date)}</span></div>
                       <div className="subject">{m.subject}</div>
@@ -496,10 +573,11 @@ export default function App() {
                     )}
                     {current.images && current.imagesHtml === undefined && <div className="img-bar"><span>🖼️ Bilder werden geladen …</span></div>}
                     {current.full.html ? (
-                      <iframe className="msg-html" sandbox="" title="Nachricht"
+                      <iframe className="msg-html" sandbox="allow-same-origin" title="Nachricht"
+                        onLoad={(e) => wireFrame(e.currentTarget)}
                         srcDoc={mailDoc(current.images && current.imagesHtml ? current.imagesHtml : current.full.html, !!current.images)} />
                     ) : (
-                      <pre className="msg-text">{current.full.text}</pre>
+                      <pre className="msg-text"><Linkified text={current.full.text} onLink={onLink} /></pre>
                     )}
                   </>
                 )}
@@ -539,6 +617,7 @@ export default function App() {
         <Composer draft={draft} accounts={accounts} spellLanguages={settings.spellLanguages}
           onClose={() => setDraft(null)} onSent={() => { setDraft(null); setToast("Nachricht gesendet."); }} />
       )}
+      {link && <LinkDialog info={link} onOpen={openLink} onCopy={copyLink} onClose={() => setLink(null)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

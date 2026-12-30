@@ -123,7 +123,27 @@ export default function HelpPage() {
       </ul>
 
       <h2>Tastatur &amp; Darstellung</h2>
-      <p><b>Entf</b> bzw. <b>⌫</b> (Mac) löscht die geöffnete Nachricht. Esc leert das Suchfeld. Tag-/Nachtmodus schaltest du unten links um. HTML-Mails werden aus Sicherheitsgründen in einem abgeschotteten Bereich ohne Skripte und ohne Nachladen aus dem Internet angezeigt.</p>
+      <ul>
+        <li><b>↑ / ↓</b> (Pfeiltasten) öffnet die vorherige bzw. nächste Nachricht der Liste. Am Ende werden automatisch weitere geladen.</li>
+        <li><b>Entf</b> bzw. <b>⌫</b> (Mac) löscht die geöffnete Nachricht, danach wird die nächste angezeigt. Zusammen mit den Pfeiltasten
+          räumst du so schnell auf: Mails, die du behalten willst, überspringst du einfach mit ↓.</li>
+        <li>Als gelesen gilt eine Nachricht erst, wenn sie einen Moment offen bleibt. Beim schnellen Durchblättern bleiben Mails ungelesen.</li>
+        <li>Die Tasten funktionieren auch, wenn du vorher in den Mailtext geklickt hast, aber nicht in Eingabefeldern.</li>
+        <li><b>Esc</b> leert das Suchfeld. Tag-/Nachtmodus schaltest du unten links um.</li>
+      </ul>
+      <p>HTML-Mails werden aus Sicherheitsgründen in einem abgeschotteten Bereich ohne Skripte und ohne Nachladen aus dem Internet angezeigt.</p>
+
+      <h2>Links in Mails</h2>
+      <p>Ein Klick auf einen Link öffnet ihn nicht sofort. SlaxxMAIL zeigt zuerst, <b>wohin er wirklich führt</b>, und fragt, ob er im
+        Browser geöffnet werden soll. Du kannst die Adresse auch nur kopieren.</p>
+      <ul>
+        <li><b>⚠️ Warnung</b>, wenn der sichtbare Linktext eine andere Adresse zeigt als das echte Ziel. Das ist ein typisches Zeichen
+          für Betrugsmails (Phishing), etwa „paypal.de“ als Text, aber ein ganz anderes Ziel. Dann steht der Fokus auf „Abbrechen“.</li>
+        <li>Hinweise auch bei unverschlüsselten Adressen (http) und bei Adressen mit internationalen Sonderzeichen, die bekannte Namen nachahmen können.</li>
+        <li><b>E-Mail-Adressen</b> (mailto:) öffnen direkt ein neues Mail-Fenster.</li>
+        <li>In reinen Textmails werden Internet-Adressen automatisch anklickbar.</li>
+        <li>Andere Link-Arten (z. B. Dateien oder Skripte) werden aus Sicherheitsgründen nie geöffnet.</li>
+      </ul>
     </div>
   );
 }

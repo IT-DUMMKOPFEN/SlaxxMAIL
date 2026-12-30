@@ -43,6 +43,8 @@ export const api = {
     account: Account,
     mail: { to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; inReplyTo?: string },
   ) => call<void>("send_mail", { account, mail }),
+  /** Link aus einer Mail im Standardbrowser öffnen (nur http/https) */
+  openUrl: (url: string) => call<void>("open_url", { url }),
   writeTextFile: (path: string, content: string) => call<void>("write_text_file", { path, content }),
   readTextFile: (path: string) => call<string>("read_text_file", { path }),
 };

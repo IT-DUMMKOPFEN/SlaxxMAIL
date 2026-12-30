@@ -187,6 +187,19 @@ fn spell_forget(app: AppHandle, code: String) {
     app.state::<SpellState>().forget(&code)
 }
 
+// ---------- Links ----------
+/// Öffnet einen Link aus einer Mail im Standardbrowser – nur http(s), nach Rückfrage in der Oberfläche.
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) || u.chars().any(|c| c.is_control()) {
+        return Err("Nur Internet-Adressen (http/https) können im Browser geöffnet werden.".into());
+    }
+    app.opener().open_url(u, None::<&str>).map_err(err)
+}
+
 // ---------- Dateien ----------
 /// Textdatei schreiben (Backup-Export) – Pfad kommt aus dem Speichern-Dialog.
 #[tauri::command]
@@ -203,6 +216,7 @@ fn read_text_file(path: String) -> Result<String, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(db::open_default(&dir));
@@ -237,6 +251,7 @@ pub fn run() {
             spell_load,
             spell_loaded,
             spell_forget,
+            open_url,
             write_text_file,
             read_text_file
         ])
