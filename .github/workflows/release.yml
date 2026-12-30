@@ -6,7 +6,7 @@ name: Build & Release
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*", "V*"]
   pull_request:
   workflow_dispatch:
 
@@ -72,7 +72,7 @@ jobs:
         run: npm ci
 
       - name: Release bauen und hochladen (Tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V'))
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -90,13 +90,13 @@ jobs:
           args: ${{ matrix.args }}
 
       - name: Testbuild (ohne Release)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+        if: "!(startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V'))"
         uses: tauri-apps/tauri-action@v0
         with:
           args: ${{ matrix.args }}
 
       - name: Build-Artefakte hochladen
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+        if: "!(startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V'))"
         uses: actions/upload-artifact@v4
         with:
           name: SlaxxMAIL-${{ matrix.name }}
