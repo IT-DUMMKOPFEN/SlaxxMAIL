@@ -39,6 +39,9 @@ export const api = {
   trashFolder: (account: Account) => call<string | null>("trash_folder", { account }),
   deleteMessage: (account: Account, folder: string, uid: number, permanent: boolean) =>
     call<{ action: "moved" | "deleted"; trash: string | null }>("delete_message", { account, folder, uid, permanent }),
+  /** In einen anderen Ordner desselben Kontos verschieben */
+  moveMessage: (account: Account, folder: string, uid: number, target: string) =>
+    call<void>("move_message", { account, folder, uid, target }),
   sendMail: (
     account: Account,
     mail: { to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; inReplyTo?: string },

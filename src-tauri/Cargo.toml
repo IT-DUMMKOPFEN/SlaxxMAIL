@@ -1,6 +1,6 @@
 [package]
 name = "slaxxmail"
-version = "1.0.0"
+version = "1.1.0"
 description = "SlaxxMAIL – Open-Source-Mailclient der Slaxx-Familie"
 authors = ["IT-DUMMKOPFEN"]
 license = "GPL-3.0-or-later"

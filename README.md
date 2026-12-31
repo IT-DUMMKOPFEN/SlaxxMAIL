@@ -5,7 +5,7 @@
 Schlanker, quelloffener E-Mail-Client der **Slaxx-Familie** für **macOS (Apple Silicon und Intel)**, **Windows 11** und **Linux** –
 gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 
-> Status: **1.0.0.** Abgleich, Datenbank, Suche und Rechtschreibprüfung sind mit automatischen Tests geprüft, der Abgleich gegen einen echten IMAP-Server (Dovecot).
+> Status: **1.1.0.** Abgleich, Datenbank, Suche und Rechtschreibprüfung sind mit automatischen Tests geprüft, der Abgleich gegen einen echten IMAP-Server (Dovecot).
 
 ## Funktionen
 - **Mehrere Konten** mit Anbieter-Voreinstellungen: Gmail, Outlook/Microsoft 365, Yahoo, iCloud, GMX, WEB.DE, T-Online, Fastmail, Proton Mail (Bridge), eigener Server
@@ -14,6 +14,8 @@ gebaut mit **Tauri 2** (Rust) und **React + TypeScript**. Lizenz: **GPL-3.0**.
 - **Alle Mails aller Ordner** werden abgeglichen und lokal gespeichert, in einer **verschlüsselten Datenbank** (SQLCipher, AES-256; Schlüssel im System-Schlüsselbund). Bilder und Anhänge werden nicht gespeichert.
 - Endlos scrollen bis zur ersten Mail, automatischer Abgleich alle 5 Minuten (neu, gelöscht, gelesen)
 - **Volltextsuche** in Absender, Empfängern, Betreff und Text, pro Ordner, pro Postfach oder über alle Postfächer, mit Filtern wie `von:`, `an:`, `betreff:`, `hat:anhang`, `ist:ungelesen`, `seit:`, `bis:`
+- **Unterordner** werden als Baum angezeigt (auch in der gemeinsamen Ansicht aufklappbar)
+- **Mails verschieben** per Drag & Drop auf einen Ordner oder über „📁 Verschieben …“ bei jeder Mail
 - **Tastatur**: mit ↑/↓ durch die Mails blättern, mit Entf löschen; übersprungene Mails bleiben ungelesen
 - **Sichere Links**: Klick zeigt das echte Ziel und fragt vor dem Öffnen im Browser, mit Phishing-Warnung bei abweichendem Linktext; mailto: öffnet ein neues Mail-Fenster
 - **Bilder blockiert** (auch Zählpixel und eingebettete Bilder), freigeben pro Mail oder generell in den Einstellungen

@@ -45,14 +45,73 @@ const CSP_BLOCK = "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'
 const CSP_ALLOW = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:; media-src 'none'; font-src data:";
 /** Automatische Weiterleitungen (<meta http-equiv="refresh">) entfernen – Mails dürfen nirgendwohin navigieren. */
 const stripRefresh = (html: string) => html.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, "");
-const mailDoc = (html: string, images: boolean) =>
-  `<meta http-equiv="Content-Security-Policy" content="${images ? CSP_ALLOW : CSP_BLOCK}"><meta charset="utf-8">` +
-  `<style>a{cursor:pointer}</style>${stripRefresh(html)}`;
+/** Skripte und on…-Attribute aus Mails entfernen (zusätzlich zur CSP, die sie ohnehin blockiert). */
+const stripScripts = (html: string) =>
+  html
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<script\b[^>]*>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+
+/**
+ * Winziges Skript im Mail-Rahmen: meldet Link-Klicks und die Tasten ↑/↓/Entf an die App (postMessage).
+ * WebKit (macOS, Linux) führt in abgeschotteten Rahmen keine Ereignis-Überwachung der App aus – daher
+ * läuft dieses eine Skript im Rahmen selbst. Die CSP erlaubt nur Skripte mit dem Einmal-Schlüssel (Nonce):
+ * Skripte aus der Mail bleiben gesperrt, und ohne allow-same-origin hat der Rahmen keinen Zugriff auf die App.
+ */
+const FRAME_SCRIPT = `(function () {
+  function send(m) { parent.postMessage(Object.assign({ slaxx: true }, m), "*"); }
+  function link(e) {
+    var t = e.target; while (t && t.nodeType !== 1) t = t.parentNode;
+    var a = t && t.closest ? t.closest("a[href], area[href]") : null;
+    if (!a) return;
+    var h = a.getAttribute("href") || "";
+    if (h.charAt(0) === "#") return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.type === "click" || e.button === 1) send({ type: "link", href: h, text: a.textContent || "" });
+  }
+  document.addEventListener("click", link, true);
+  document.addEventListener("auxclick", link, true);
+  document.addEventListener("submit", function (e) { e.preventDefault(); }, true);
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (k !== "ArrowUp" && k !== "ArrowDown" && k !== "Delete" && k !== "Backspace") return;
+    if (!(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)) e.preventDefault();
+    send({ type: "key", key: k, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, repeat: e.repeat });
+  }, true);
+})();`;
+
+const newNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const mailDoc = (html: string, images: boolean) => {
+  const nonce = newNonce();
+  const csp = (images ? CSP_ALLOW : CSP_BLOCK) + `; script-src 'nonce-${nonce}'; frame-src 'none'; form-action 'none'`;
+  return `<meta http-equiv="Content-Security-Policy" content="${csp}"><meta charset="utf-8">` +
+    `<script nonce="${nonce}">${FRAME_SCRIPT}</script><style>a{cursor:pointer}</style>${stripScripts(stripRefresh(html))}`;
+};
 /** Wie lange eine Mail offen sein muss, bis sie als gelesen gilt (Überspringen mit ↑/↓ lässt sie ungelesen). */
 const MARK_READ_MS = 700;
 
 type Scope = "folder" | "account" | "all";
 const msgKey = (m: { accountId: string; folder: string; uid: number }) => `${m.accountId}\u0000${m.folder}\u0000${m.uid}`;
+
+interface TreeFolder extends FolderInfo { depth: number; label: string }
+
+/** Ordnerliste als Baum: Unterordner direkt unter ihrem Elternordner, eingerückt. */
+function folderTree(list: FolderInfo[] | undefined): TreeFolder[] {
+  const all = list?.length ? list : [{ name: "INBOX", special: "", delim: "/", total: 0, unread: 0 }];
+  const names = new Set(all.map((f) => f.name));
+  const segs = (f: FolderInfo) => (f.delim ? f.name.split(f.delim) : [f.name]);
+  const key = (f: FolderInfo) => segs(f).map((p, i) => (i === 0 && p.toUpperCase() === "INBOX" ? "\u0000" : p.toLowerCase())).join("\u0001");
+  return [...all]
+    .sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0))
+    .map((f) => {
+      const p = segs(f);
+      // Tiefe = Anzahl vorhandener Elternordner (nicht auswählbare wie „[Gmail]“ zählen nicht)
+      let depth = 0;
+      for (let i = 1; i < p.length; i++) if (names.has(p.slice(0, i).join(f.delim))) depth++;
+      const label = f.special || p.length === 1 ? folderLabel(f.name, f.special) : p[p.length - 1];
+      return { ...f, depth, label };
+    });
+}
 
 function syncText(p: SyncProgress, name: string): string | null {
   const n = (x: number) => x.toLocaleString("de-DE");
@@ -86,6 +145,12 @@ export default function App() {
   const [scope, setScope] = useState<Scope>("folder");
   const [sync, setSync] = useState<Record<string, SyncProgress>>({});
   const [link, setLink] = useState<LinkInfo | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("slaxx.expanded") ?? "[]")); } catch { return new Set(); }
+  });
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dragRef = useRef<MessageSummary | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const [accountDlg, setAccountDlg] = useState<{ initial?: Account } | null>(null);
   const [draft, setDraft] = useState<ComposeDraft | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -273,23 +338,23 @@ export default function App() {
   onLinkRef.current = onLink;
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
 
-  /** Mail-Ansicht vorbereiten: Klicks auf Links abfangen, Tasten (↑/↓/Entf) an die App weiterreichen. */
-  function wireFrame(f: HTMLIFrameElement) {
-    const doc = f.contentDocument;
-    if (!doc) return;
-    const handler = (e: MouseEvent) => {
-      const t = e.target as Element | null;
-      const a = t && typeof t.closest === "function" ? (t.closest("a[href], area[href]") as HTMLAnchorElement | null) : null;
-      if (!a) return;
-      const href = a.getAttribute("href") ?? "";
-      if (href.startsWith("#")) return; // Sprung innerhalb der Mail
-      e.preventDefault();
-      if (e.type === "click" || e.button === 1) onLinkRef.current(href, a.textContent ?? "");
-    };
-    doc.addEventListener("click", handler, true);
-    doc.addEventListener("auxclick", handler, true);
-    doc.addEventListener("keydown", (e) => keyRef.current(e));
-  }
+  // Meldungen aus dem Mail-Rahmen (Link-Klicks, Tasten) – nur vom aktuell angezeigten Rahmen annehmen
+  useEffect(() => {
+    function onMessage(e: MessageEvent) {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow) return;
+      const d = e.data as { slaxx?: boolean; type?: string; href?: string; text?: string; key?: string } & Record<string, unknown>;
+      if (!d || d.slaxx !== true) return;
+      if (d.type === "link" && typeof d.href === "string") onLinkRef.current(d.href, String(d.text ?? ""));
+      if (d.type === "key" && typeof d.key === "string") {
+        keyRef.current({
+          key: d.key, metaKey: !!d.metaKey, ctrlKey: !!d.ctrlKey, altKey: !!d.altKey, shiftKey: !!d.shiftKey, repeat: !!d.repeat,
+          defaultPrevented: false, target: null, preventDefault: () => undefined,
+        } as unknown as KeyboardEvent);
+      }
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   async function markUnread() {
     if (!current) return;
@@ -329,6 +394,72 @@ export default function App() {
   }
 
   // Löschen: in den Papierkorb verschieben; im Papierkorb oder ohne Papierkorb endgültig (mit Rückfrage)
+  /** Sofort aus der Liste entfernen; war es die geöffnete Nachricht, die nächste anzeigen. */
+  function removeFromList(m: MessageSummary) {
+    const idx = messages.findIndex((x) => msgKey(x) === msgKey(m));
+    const next = messages[idx + 1] ?? messages[idx - 1];
+    setMessages((list) => list.filter((x) => msgKey(x) !== msgKey(m)));
+    setTotal((t) => (t === null ? t : Math.max(0, t - 1)));
+    if (current && msgKey(current.sum) === msgKey(m)) { if (next) open(next); else setCurrent(null); }
+  }
+
+  // Verschieben in einen anderen Ordner desselben Kontos (Drag & Drop oder Auswahlliste)
+  const resyncTimer = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  async function moveMail(m: MessageSummary, target: string) {
+    const acc = accById(m.accountId);
+    if (!acc || target === m.folder) return;
+    const label = folderTree(folders[acc.id]).find((f) => f.name === target)?.label ?? target;
+    removeFromList(m);
+    try {
+      await api.moveMessage(acc, m.folder, m.uid, target);
+      setToast(`Verschoben nach „${label}“.`);
+      loadFolders(acc.id);
+      // Zielordner bald abgleichen, damit die Mail dort erscheint (gebündelt bei mehreren Verschiebungen)
+      clearTimeout(resyncTimer.current[acc.id]);
+      resyncTimer.current[acc.id] = setTimeout(() => api.syncAccount(acc).catch(() => undefined), 2500);
+    } catch (e) {
+      setError(`Verschieben fehlgeschlagen: ${e}`);
+      loadList("refresh");
+    }
+  }
+
+  /** Eigenschaften für einen Ordner-Eintrag als Ziel für Drag & Drop. */
+  function dropProps(accountId: string, folder: string) {
+    const key = accountId + "\u0000" + folder;
+    const ok = () => { const d = dragRef.current; return !!d && d.accountId === accountId && d.folder !== folder; };
+    return {
+      onDragOver: (e: React.DragEvent) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== key) setDropTarget(key); },
+      onDragLeave: () => setDropTarget((t) => (t === key ? null : t)),
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        const d = dragRef.current;
+        dragRef.current = null;
+        setDropTarget(null);
+        if (d && d.accountId === accountId) moveMail(d, folder);
+      },
+      "data-drop": dropTarget === key ? "1" : undefined,
+    };
+  }
+
+  function toggleExpanded(id: string) {
+    setExpanded((x) => {
+      const n = new Set(x);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      localStorage.setItem("slaxx.expanded", JSON.stringify([...n]));
+      return n;
+    });
+  }
+
+  const folderButtons = (a: Account, extraIndent = 0) =>
+    folderTree(folders[a.id]).map((f) => (
+      <button key={f.name} title={f.name} {...dropProps(a.id, f.name)}
+        className={"folder sub" + (sel.accountId === a.id && sel.folder === f.name && page === "mail" ? " active" : "")}
+        style={{ paddingLeft: 14 + (f.depth + extraIndent) * 14 }}
+        onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: f.name }); }}>
+        {f.depth > 0 && <span className="sub-mark">↳</span>}<span className="grow">{f.label}</span>{badge(f.unread)}
+      </button>
+    ));
+
   async function deleteCurrent() {
     if (!current) return;
     const m = current.sum;
@@ -351,12 +482,7 @@ export default function App() {
         });
         if (!ok) return;
       }
-      // Sofort aus der Liste entfernen und die nächste Nachricht auswählen
-      const idx = messages.findIndex((x) => msgKey(x) === msgKey(m));
-      const next = messages[idx + 1] ?? messages[idx - 1];
-      setMessages((list) => list.filter((x) => msgKey(x) !== msgKey(m)));
-      setTotal((t) => (t === null ? t : Math.max(0, t - 1)));
-      if (next) open(next); else setCurrent(null);
+      removeFromList(m);
       const r = await api.deleteMessage(acc, m.folder, m.uid, permanent);
       setToast(r.action === "moved" ? "In den Papierkorb verschoben." : "Nachricht endgültig gelöscht.");
       loadFolders(acc.id);
@@ -444,9 +570,16 @@ export default function App() {
               <div className="section">Konten</div>
               {accounts.map((a) => (
                 <div key={a.id} className="acct-row">
-                  <button className={"folder" + (sel.accountId === a.id && page === "mail" ? " active" : "")} onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: "INBOX" }); }}>
-                    <i className="dot" style={{ background: a.color }} /> <span className="grow">{a.name}</span>{badge(unread(a.id))}
-                  </button>
+                  <div className="acct-line">
+                    <button className="twisty" title={expanded.has(a.id) ? "Ordner ausblenden" : "Ordner anzeigen"} onClick={() => toggleExpanded(a.id)}>
+                      {expanded.has(a.id) ? "▾" : "▸"}
+                    </button>
+                    <button {...dropProps(a.id, "INBOX")} className={"folder" + (sel.accountId === a.id && sel.folder.toUpperCase() === "INBOX" && page === "mail" ? " active" : "")}
+                      onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: "INBOX" }); }}>
+                      <i className="dot" style={{ background: a.color }} /> <span className="grow">{a.name}</span>{badge(unread(a.id))}
+                    </button>
+                  </div>
+                  {expanded.has(a.id) && folderButtons(a, 1)}
                 </div>
               ))}
             </>
@@ -454,12 +587,7 @@ export default function App() {
             accounts.map((a) => (
               <div key={a.id} className="acct">
                 <div className="acct-head"><i className="dot" style={{ background: a.color }} /> {a.name}</div>
-                {(folders[a.id]?.length ? folders[a.id] : [{ name: "INBOX", special: "", total: 0, unread: 0 }]).map((f) => (
-                  <button key={f.name} title={f.name} className={"folder sub" + (sel.accountId === a.id && sel.folder === f.name && page === "mail" ? " active" : "")}
-                    onClick={() => { setPage("mail"); setSel({ accountId: a.id, folder: f.name }); }}>
-                    <span className="grow">{folderLabel(f.name, f.special)}</span>{badge(f.unread)}
-                  </button>
-                ))}
+                {folderButtons(a)}
               </div>
             ))
           )}
@@ -519,7 +647,10 @@ export default function App() {
                   const active = current !== null && msgKey(current.sum) === msgKey(m);
                   const showAcct = sel.accountId === "*" || (searching && scope === "all");
                   return (
-                    <button key={msgKey(m)} data-idx={idx} className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
+                    <button key={msgKey(m)} data-idx={idx} draggable
+                      onDragStart={(e) => { dragRef.current = m; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", m.subject || "Nachricht"); }}
+                      onDragEnd={() => { dragRef.current = null; setDropTarget(null); }}
+                      className={"item" + (active ? " active" : "") + (m.seen ? "" : " unread")} onClick={() => open(m)}>
                       <i className="bar" style={{ background: a?.color }} />
                       <div className="row1"><span className="from">{m.from || "(unbekannt)"}</span><span className="date">{m.hasAttachments ? "📎 " : ""}{fmtDate(m.date)}</span></div>
                       <div className="subject">{m.subject}</div>
@@ -554,6 +685,13 @@ export default function App() {
                   <button className="btn" onClick={() => compose("replyAll")} disabled={!current.full}>↩️↩️ Allen antworten</button>
                   <button className="btn" onClick={() => compose("forward")} disabled={!current.full}>➡️ Weiterleiten</button>
                   <button className="btn" onClick={markUnread} disabled={!current.full}>✉️ Ungelesen</button>
+                  <select className="btn move-select" value="" title="In einen Ordner verschieben"
+                    onChange={(e) => { const t = e.target.value; e.currentTarget.blur(); if (t && current) moveMail(current.sum, t); }}>
+                    <option value="">📁 Verschieben …</option>
+                    {folderTree(folders[current.sum.accountId]).filter((f) => f.name !== current.sum.folder).map((f) => (
+                      <option key={f.name} value={f.name}>{"\u00a0\u00a0\u00a0".repeat(f.depth)}{f.depth ? "↳ " : ""}{f.label}</option>
+                    ))}
+                  </select>
                   <button className="btn danger" onClick={deleteCurrent} title="Löschen (Entf / ⌫)">🗑️ Löschen</button>
                 </div>
                 <h1 className="msg-subject">{current.sum.subject}</h1>
@@ -573,8 +711,7 @@ export default function App() {
                     )}
                     {current.images && current.imagesHtml === undefined && <div className="img-bar"><span>🖼️ Bilder werden geladen …</span></div>}
                     {current.full.html ? (
-                      <iframe className="msg-html" sandbox="allow-same-origin" title="Nachricht"
-                        onLoad={(e) => wireFrame(e.currentTarget)}
+                      <iframe ref={frameRef} className="msg-html" sandbox="allow-scripts" title="Nachricht"
                         srcDoc={mailDoc(current.images && current.imagesHtml ? current.imagesHtml : current.full.html, !!current.images)} />
                     ) : (
                       <pre className="msg-text"><Linkified text={current.full.text} onLink={onLink} /></pre>

@@ -65,7 +65,8 @@ fn sync_against_real_imap_server() {
 
     // --- Postfach vorbereiten ---
     let mut s = mail::session(&acc, Some(pw.clone())).expect("Anmeldung per SSL");
-    for f in ["INBOX", "Sent", "Alle Nachrichten", "Trash"] {
+    s.create("INBOX/Rechnungen").ok();
+    for f in ["INBOX", "Sent", "Alle Nachrichten", "Trash", "INBOX/Rechnungen"] {
         s.select(f).unwrap();
         s.store("1:*", "+FLAGS.SILENT (\\Deleted)").ok();
         s.expunge().unwrap();
@@ -109,7 +110,9 @@ fn sync_against_real_imap_server() {
         base = oldest.uid;
 
         let folders = db::folders(c, "acc-test")?;
-        assert_eq!(folders.len(), 4);
+        assert_eq!(folders.len(), 5);
+        let sub = folders.iter().find(|f| f.name == "INBOX/Rechnungen").expect("Unterordner");
+        assert_eq!(sub.delim, "/");
         assert_eq!(folders[0].name, "INBOX");
         assert_eq!(folders[0].unread, 326, "325 ungerade + HTML-Mail");
         assert!(folders.iter().any(|f| f.special == "\\All"));
@@ -169,6 +172,20 @@ fn sync_against_real_imap_server() {
         assert!(db::get_message(c, "acc-test", "INBOX", base + 6)?.unwrap().header.seen);
         assert!(!db::get_message(c, "acc-test", "INBOX", base + 7)?.unwrap().header.seen);
         assert_eq!(db::stats(c, &path)?.pending, 0);
+        Ok(())
+    })
+    .unwrap();
+
+    // Verschieben in einen Unterordner
+    let mut s = mail::session(&acc, Some(pw.clone())).unwrap();
+    mail::move_in_session(&mut s, "INBOX", base + 9, "INBOX/Rechnungen").expect("verschieben");
+    s.logout().ok();
+    assert!(run_with(&dbs, &state, &acc, Some(pw.clone()), &emit).expect("dritter Abgleich"));
+    dbs.with(|c| {
+        assert!(db::get_message(c, "acc-test", "INBOX", base + 9)?.is_none());
+        let sub = db::list_messages(c, Some("acc-test"), "INBOX/Rechnungen", 0, 10)?;
+        assert_eq!(sub.total, Some(1));
+        assert_eq!(sub.messages[0].subject, "Testmail 10");
         Ok(())
     })
     .unwrap();

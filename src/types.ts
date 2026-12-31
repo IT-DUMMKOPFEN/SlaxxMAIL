@@ -38,6 +38,8 @@ export interface FolderInfo {
   name: string;
   /** SPECIAL-USE-Attribut, z. B. \Trash, \Sent, \All */
   special: string;
+  /** Trennzeichen für Unterordner, z. B. "/" oder "." */
+  delim: string;
   total: number;
   unread: number;
 }

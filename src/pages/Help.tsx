@@ -133,6 +133,24 @@ export default function HelpPage() {
       </ul>
       <p>HTML-Mails werden aus Sicherheitsgründen in einem abgeschotteten Bereich ohne Skripte und ohne Nachladen aus dem Internet angezeigt.</p>
 
+      <h2>Ordner und Unterordner</h2>
+      <p>Alle Ordner deiner Postfächer, auch Unterordner, werden angezeigt und abgeglichen. Unterordner stehen eingerückt (↳) unter ihrem
+        Elternordner.</p>
+      <ul>
+        <li><b>Ansicht „Pro Konto“</b>: Alle Ordner stehen direkt in der Seitenleiste.</li>
+        <li><b>Ansicht „Gemeinsam“</b>: Mit dem kleinen Pfeil <b>▸</b> vor einem Konto klappst du seine Ordner auf und zu.</li>
+      </ul>
+
+      <h2>Mails verschieben</h2>
+      <ul>
+        <li><b>Drag &amp; Drop</b>: Ziehe eine Mail aus der Liste auf einen Ordner in der Seitenleiste. Mögliche Ziele werden beim Darüberziehen
+          markiert. Auf den Kontonamen gezogen, landet sie im Posteingang.</li>
+        <li><b>Auswahlliste</b>: Über jeder geöffneten Mail gibt es <b>📁 Verschieben …</b>. Dort wählst du den Zielordner, danach wird
+          die nächste Mail angezeigt.</li>
+        <li>Verschoben wird auf dem Server (IMAP). Andere Mailprogramme sehen die Änderung also auch.</li>
+        <li>Verschieben geht nur innerhalb desselben Kontos.</li>
+      </ul>
+
       <h2>Links in Mails</h2>
       <p>Ein Klick auf einen Link öffnet ihn nicht sofort. SlaxxMAIL zeigt zuerst, <b>wohin er wirklich führt</b>, und fragt, ob er im
         Browser geöffnet werden soll. Du kannst die Adresse auch nur kopieren.</p>

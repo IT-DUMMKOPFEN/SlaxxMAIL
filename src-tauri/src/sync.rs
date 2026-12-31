@@ -136,7 +136,7 @@ fn sync_account(ctx: &Ctx) -> Result<(), String> {
         ctx.db.with(|c| db::set_folders(c, ctx.id(), &list))?;
         ctx.changed(None);
         let mut errors: Vec<String> = Vec::new();
-        for (name, _) in &list {
+        for name in list.iter().map(|f| &f.name) {
             if ctx.cancelled() {
                 return Ok(());
             }
@@ -145,7 +145,7 @@ fn sync_account(ctx: &Ctx) -> Result<(), String> {
                 ensure_alive(ctx, &mut s)?;
             }
         }
-        let inbox = list.iter().find(|(n, _)| n.eq_ignore_ascii_case("INBOX")).map(|(n, _)| n.clone());
+        let inbox = list.iter().find(|f| f.name.eq_ignore_ascii_case("INBOX")).map(|f| f.name.clone());
         sync_bodies(ctx, &mut s, inbox.as_deref())?;
         if errors.is_empty() { Ok(()) } else { Err(format!("Einige Ordner konnten nicht abgeglichen werden – {}", errors.join("; "))) }
     })();

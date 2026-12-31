@@ -157,6 +157,17 @@ async fn delete_message(app: AppHandle, account: Account, folder: String, uid: u
     })
     .await
 }
+/// Verschiebt eine Nachricht in einen anderen Ordner desselben Kontos.
+#[tauri::command]
+async fn move_message(app: AppHandle, account: Account, folder: String, uid: u32, target: String) -> Result<(), String> {
+    blocking(move || {
+        mail::move_message(&account, &folder, uid, &target)?;
+        // Lokal sofort entfernen; im Zielordner erscheint sie mit dem nächsten Abgleich.
+        let _ = app.state::<DbState>().with(|c| db::delete_message(c, &account.id, &folder, uid));
+        Ok(())
+    })
+    .await
+}
 #[tauri::command]
 async fn send_mail(account: Account, mail: Outgoing) -> Result<(), String> {
     blocking(move || mail::send_mail(&account, &mail)).await
@@ -245,6 +256,7 @@ pub fn run() {
             load_images,
             trash_folder,
             delete_message,
+            move_message,
             send_mail,
             spell_check,
             spell_suggest,

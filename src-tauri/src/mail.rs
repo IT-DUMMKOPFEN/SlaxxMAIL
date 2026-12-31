@@ -156,10 +156,18 @@ pub fn test_account(acc: &Account, password: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Alle auswählbaren Ordner mit ihrem SPECIAL-USE-Attribut (\Trash, \Sent, \All …), Posteingang zuerst.
-pub fn folders_with_special(s: &mut Session) -> Result<Vec<(String, String)>, String> {
+/// Ein Ordner auf dem Server: Name, SPECIAL-USE-Attribut (\Trash, \Sent, \All …) und Trennzeichen für Unterordner.
+#[derive(Debug, Clone)]
+pub struct FolderEntry {
+    pub name: String,
+    pub special: String,
+    pub delim: String,
+}
+
+/// Alle auswählbaren Ordner, Posteingang zuerst.
+pub fn folders_with_special(s: &mut Session) -> Result<Vec<FolderEntry>, String> {
     let names = s.list(None, Some("*")).map_err(err)?;
-    let mut out: Vec<(String, String)> = names
+    let mut out: Vec<FolderEntry> = names
         .iter()
         .filter(|n| {
             !n.attributes().iter().any(|a| match a {
@@ -183,10 +191,10 @@ pub fn folders_with_special(s: &mut Session) -> Result<Vec<(String, String)>, St
                     _ => None,
                 })
                 .unwrap_or_default();
-            (n.name().to_string(), special)
+            FolderEntry { name: n.name().to_string(), special, delim: n.delimiter().unwrap_or("/").to_string() }
         })
         .collect();
-    out.sort_by_key(|(n, _)| (n.to_uppercase() != "INBOX", n.to_lowercase()));
+    out.sort_by_key(|f| (f.name.to_uppercase() != "INBOX", f.name.to_lowercase()));
     Ok(out)
 }
 
@@ -194,7 +202,7 @@ pub fn list_folders(acc: &Account) -> Result<Vec<String>, String> {
     let mut s = session(acc, None)?;
     let r = folders_with_special(&mut s);
     let _ = s.logout();
-    Ok(r?.into_iter().map(|(n, _)| n).collect())
+    Ok(r?.into_iter().map(|f| f.name).collect())
 }
 
 fn addr_list(a: Option<&Address>) -> Vec<String> {
@@ -477,6 +485,34 @@ pub fn delete_message(acc: &Account, folder: &str, uid: u32, permanent: bool) ->
     })();
     let _ = s.logout();
     result
+}
+
+/// Verschiebt eine Nachricht in einen anderen Ordner desselben Kontos (IMAP MOVE, sonst COPY + Löschen).
+pub fn move_message(acc: &Account, folder: &str, uid: u32, target: &str) -> Result<(), String> {
+    if folder == target {
+        return Ok(());
+    }
+    let mut s = session(acc, None)?;
+    let result = move_in_session(&mut s, folder, uid, target);
+    let _ = s.logout();
+    result
+}
+
+pub fn move_in_session(s: &mut Session, folder: &str, uid: u32, target: &str) -> Result<(), String> {
+    let caps = s.capabilities().map_err(err)?;
+    let has_move = caps.has_str("MOVE");
+    let has_uidplus = caps.has_str("UIDPLUS");
+    drop(caps);
+    s.select(folder).map_err(err)?;
+    let uid_s = uid.to_string();
+    if has_move {
+        s.uid_mv(&uid_s, target).map_err(|e| format!("Verschieben fehlgeschlagen: {e}"))?;
+    } else {
+        s.uid_copy(&uid_s, target).map_err(|e| format!("Kopieren in „{target}“ fehlgeschlagen: {e}"))?;
+        s.uid_store(&uid_s, "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+        expunge(s, &uid_s, has_uidplus)?;
+    }
+    Ok(())
 }
 
 /// Mit UIDPLUS nur die eine Nachricht entfernen, sonst klassisches EXPUNGE.

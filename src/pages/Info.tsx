@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { inTauri } from "../api";
 
 export default function InfoPage() {
-  const [version, setVersion] = useState("1.0.0");
+  const [version, setVersion] = useState("1.1.0");
   useEffect(() => { if (inTauri()) getVersion().then(setVersion).catch(() => undefined); }, []);
   return (
     <div className="article info">

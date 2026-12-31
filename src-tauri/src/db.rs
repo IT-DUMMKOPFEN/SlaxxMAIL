@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const KEY_ENTRY: &str = "__slaxxmail_db_key__";
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Zustand für Tauri: die geöffnete Datenbank (oder der Fehler beim Öffnen).
 pub struct DbState {
@@ -95,6 +95,12 @@ fn migrate(c: &Connection) -> Result<(), String> {
     if v >= SCHEMA_VERSION {
         return Ok(());
     }
+    if v == 1 {
+        // Version 2: Trennzeichen für Unterordner
+        c.execute_batch("ALTER TABLE folders ADD COLUMN delim TEXT NOT NULL DEFAULT '/';").map_err(err)?;
+        c.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};")).map_err(err)?;
+        return Ok(());
+    }
     c.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS folders(
@@ -102,6 +108,7 @@ fn migrate(c: &Connection) -> Result<(), String> {
             name        TEXT NOT NULL,
             uidvalidity INTEGER NOT NULL DEFAULT 0,
             special     TEXT NOT NULL DEFAULT '',
+            delim       TEXT NOT NULL DEFAULT '/',
             PRIMARY KEY(account_id, name)
         );
         CREATE TABLE IF NOT EXISTS messages(
@@ -188,6 +195,8 @@ pub struct MessagePage {
 pub struct FolderInfo {
     pub name: String,
     pub special: String,
+    /// Trennzeichen für Unterordner (z. B. "/" oder ".")
+    pub delim: String,
     pub total: i64,
     pub unread: i64,
 }
@@ -282,14 +291,14 @@ pub fn list_messages(c: &Connection, account_id: Option<&str>, folder: &str, off
 pub fn folders(c: &Connection, account_id: &str) -> Result<Vec<FolderInfo>, String> {
     let mut st = c
         .prepare(
-            "SELECT f.name, f.special,
+            "SELECT f.name, f.special, f.delim,
                     (SELECT count(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder = f.name),
                     (SELECT count(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder = f.name AND m.seen = 0)
              FROM folders f WHERE f.account_id = ?1",
         )
         .map_err(err)?;
     let mut out = st
-        .query_map([account_id], |r| Ok(FolderInfo { name: r.get(0)?, special: r.get(1)?, total: r.get(2)?, unread: r.get(3)? }))
+        .query_map([account_id], |r| Ok(FolderInfo { name: r.get(0)?, special: r.get(1)?, delim: r.get(2)?, total: r.get(3)?, unread: r.get(4)? }))
         .map_err(err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
@@ -534,7 +543,7 @@ pub fn search(c: &Connection, query: &str, account_id: Option<&str>, folder: Opt
 // ---------- Schreiben (Abgleich) ----------
 
 /// Speichert die Ordnerliste eines Kontos; entfernt verschwundene Ordner samt Nachrichten.
-pub fn set_folders(c: &mut Connection, account_id: &str, list: &[(String, String)]) -> Result<(), String> {
+pub fn set_folders(c: &mut Connection, account_id: &str, list: &[crate::mail::FolderEntry]) -> Result<(), String> {
     let tx = c.transaction().map_err(err)?;
     {
         let existing: Vec<String> = tx
@@ -544,15 +553,15 @@ pub fn set_folders(c: &mut Connection, account_id: &str, list: &[(String, String
             .map_err(err)?
             .collect::<Result<_, _>>()
             .map_err(err)?;
-        for name in existing.iter().filter(|n| !list.iter().any(|(l, _)| l == *n)) {
+        for name in existing.iter().filter(|n| !list.iter().any(|f| f.name == **n)) {
             tx.execute("DELETE FROM messages WHERE account_id = ?1 AND folder = ?2", params![account_id, name]).map_err(err)?;
             tx.execute("DELETE FROM folders WHERE account_id = ?1 AND name = ?2", params![account_id, name]).map_err(err)?;
         }
-        for (name, special) in list {
+        for f in list {
             tx.execute(
-                "INSERT INTO folders(account_id, name, special) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(account_id, name) DO UPDATE SET special = excluded.special",
-                params![account_id, name, special],
+                "INSERT INTO folders(account_id, name, special, delim) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(account_id, name) DO UPDATE SET special = excluded.special, delim = excluded.delim",
+                params![account_id, f.name, f.special, f.delim],
             )
             .map_err(err)?;
         }
@@ -758,6 +767,11 @@ pub fn clear_all(c: &mut Connection) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mail::FolderEntry;
+
+    fn fe(name: &str, special: &str) -> FolderEntry {
+        FolderEntry { name: name.into(), special: special.into(), delim: "/".into() }
+    }
 
     fn h(uid: u32, subject: &str, from: &str, addr: &str, date: i64) -> HeaderData {
         HeaderData {
@@ -789,7 +803,7 @@ mod tests {
     #[test]
     fn list_search_and_sync_helpers() {
         let mut c = open_plain_memory();
-        set_folders(&mut c, "A", &[("INBOX".into(), String::new()), ("Archiv".into(), String::new())]).unwrap();
+        set_folders(&mut c, "A", &[fe("INBOX", ""), fe("Archiv", "")]).unwrap();
         set_uidvalidity(&mut c, "A", "INBOX", 7).unwrap();
         insert_headers(
             &mut c,
@@ -821,7 +835,7 @@ mod tests {
         assert_eq!(pending_bodies(&c, "A", 10).unwrap().len(), 1);
 
         // Duplikate (gleiche Message-ID in „Alle Nachrichten“) erscheinen einmal
-        set_folders(&mut c, "A", &[("INBOX".into(), String::new()), ("[Gmail]/All".into(), "\\All".into())]).unwrap();
+        set_folders(&mut c, "A", &[fe("INBOX", ""), fe("[Gmail]/All", "\\All")]).unwrap();
         insert_headers(&mut c, "A", "[Gmail]/All", &[h(1, "Rechnung März", "Peter Müller", "peter@mueller.de", 100)]).unwrap();
         let r = search(&c, "rechnung", Some("A"), None, 0, 10).unwrap();
         assert_eq!(r.messages.len(), 1);
@@ -835,6 +849,14 @@ mod tests {
 
         purge_except(&mut c, &["A".into()]).unwrap();
         assert_eq!(list_messages(&c, None, "INBOX", 0, 10).unwrap().total, Some(0));
+    }
+
+    #[test]
+    fn migrates_schema_v1() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE folders(account_id TEXT NOT NULL, name TEXT NOT NULL, uidvalidity INTEGER NOT NULL DEFAULT 0, special TEXT NOT NULL DEFAULT '', PRIMARY KEY(account_id, name)); CREATE TABLE messages(account_id TEXT, folder TEXT, seen INTEGER); INSERT INTO folders VALUES('A','INBOX',1,''); PRAGMA user_version = 1;").unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(folders(&c, "A").unwrap()[0].delim, "/");
     }
 
     #[test]
